@@ -14,13 +14,25 @@ export const ANTHROPIC_RESET_REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const ORGANIZATION_UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Usage windows a grant can clear. Others upstream may add are dropped. */
+/** Usage windows a grant can clear, as Claude Code lists them. Others upstream may add are dropped. */
 export const ANTHROPIC_RESET_WINDOWS = [
   'five_hour',
   'seven_day',
   'seven_day_overage_included',
+  'seven_day_opus',
+  'seven_day_sonnet',
+  'seven_day_cowork',
+  'seven_day_omelette',
+  'seven_day_oauth_apps',
 ] as const;
 export type AnthropicResetWindow = (typeof ANTHROPIC_RESET_WINDOWS)[number];
+
+/** Grant types upstream may state outright; without one, the cleared windows decide. */
+const ANTHROPIC_RESET_GRANT_TYPES = ['session', 'weekly', 'full'] as const;
+type AnthropicResetGrantType = (typeof ANTHROPIC_RESET_GRANT_TYPES)[number];
+
+/** What spending a grant gives back, in Claude Code's terms. */
+export type AnthropicResetKind = AnthropicResetGrantType | 'fable';
 
 /** Terminal answers the claim endpoint can give. */
 export const ANTHROPIC_RESET_RESULTS = [
@@ -48,6 +60,9 @@ export interface AnthropicResetGrant {
   usableNow: boolean;
   useRequiresLimit: boolean;
   percentUsed: Partial<Record<AnthropicResetWindow, number>>;
+  type: AnthropicResetGrantType | null;
+  /** A Fable reset: spending it returns what Fable used to the weekly limit. */
+  givesBackWeekly: boolean;
 }
 
 export interface AnthropicResetGrantStatus {
@@ -177,7 +192,21 @@ function parseGrant(value: unknown): AnthropicResetGrant | null {
     usableNow,
     useRequiresLimit,
     percentUsed: parsePercentUsed(value.percent_used),
+    // Display-only fields: like Claude Code, an odd value falls back instead of rejecting.
+    type: ANTHROPIC_RESET_GRANT_TYPES.find((type) => type === value.type) ?? null,
+    givesBackWeekly: value.gives_back_weekly === true,
   };
+}
+
+/** Classifies a grant the way Claude Code names it in its limit menu. */
+export function anthropicResetKind(grant: AnthropicResetGrant): AnthropicResetKind {
+  if (grant.givesBackWeekly) return 'fable';
+  if (grant.type) return grant.type;
+  const clearsSession = grant.clears.includes('five_hour');
+  const clearsOther = grant.clears.some((window) => window !== 'five_hour');
+  if (clearsSession && !clearsOther) return 'session';
+  if (clearsOther && !clearsSession) return 'weekly';
+  return 'full';
 }
 
 /**

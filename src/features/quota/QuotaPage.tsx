@@ -65,6 +65,12 @@ import { buildPools } from './pool/poolModel';
 import { PoolCard } from './pool/PoolCard';
 import { formatDate, formatDuration, shiftDays, startOfLocalDay } from './pool/poolFormat';
 import { useLamplighter } from './pool/useLamplighter';
+import { ResetsPanel } from './resets/ResetsPanel';
+import {
+  loadAccountResets,
+  RESET_REFRESH_MIN_AGE_MS,
+  resetTargetOf,
+} from './resets/useAccountResets';
 import styles from './QuotaPage.module.scss';
 
 const BURN_SPAN_IDS = Object.keys(BURN_SPANS) as BurnSpanId[];
@@ -161,12 +167,6 @@ export function QuotaPage() {
     !disableControls
   );
 
-  const refreshEverything = useCallback(() => {
-    void loadFiles();
-    void reload();
-  }, [loadFiles, reload]);
-  useHeaderRefresh(refreshEverything);
-
   /* ---------- Per-account quota cache (rows the user expands or refreshes) ---------- */
 
   const antigravityQuota = useQuotaStore((state) => state.antigravityQuota);
@@ -207,6 +207,17 @@ export function QuotaPage() {
   );
 
   const entries = useMemo(() => classifyQuotaFiles(files), [files]);
+
+  const refreshEverything = useCallback(() => {
+    void loadFiles();
+    void reload();
+    loadAccountResets(
+      entries.flatMap((entry) => resetTargetOf(entry) ?? []),
+      RESET_REFRESH_MIN_AGE_MS
+    );
+  }, [entries, loadFiles, reload]);
+  useHeaderRefresh(refreshEverything);
+
   const tabCounts = useMemo(() => buildTabCounts(entries), [entries]);
   const tabEntries = useMemo(() => filterEntriesByTab(entries, tab), [entries, tab]);
   // Plugin quotas are not a provider of their own; their tab appears only when one exists.
@@ -339,7 +350,11 @@ export function QuotaPage() {
       showEmails={showEmails}
       recordedWindows={extra?.windows}
       recordedNote={extra?.note}
-      onRefresh={() => void refreshQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
+      onRefresh={() => {
+        void refreshQuota(entry.file, QUOTA_ADAPTERS[entry.type]);
+        const target = resetTargetOf(entry);
+        if (target) loadAccountResets([target], RESET_REFRESH_MIN_AGE_MS);
+      }}
       onReset={() => resetQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
     />
   );
@@ -592,6 +607,12 @@ export function QuotaPage() {
           />
         ) : (
           <>
+            <ResetsPanel
+              entries={tabEntries}
+              resolvedTheme={resolvedTheme}
+              displayName={(file) => displayNameFor(getQuotaDisplayName(file))}
+            />
+
             {visiblePools.length > 0 && (
               <div className={styles.pools}>
                 {visiblePools.map((pool) => (

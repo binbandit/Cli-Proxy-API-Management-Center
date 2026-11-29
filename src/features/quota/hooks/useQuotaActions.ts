@@ -1,7 +1,7 @@
 /**
- * 单卡额度操作：刷新 + Codex 重置积分。
- * 流程 1:1 移植旧 QuotaSection（confirm modal、resetting 再入守卫、
- * generation-guarded commit、成功/失败通知），仅把 config 换成 adapter。
+ * Per-account quota actions: refresh, and spending a Codex reset credit.
+ * Ported 1:1 from the old QuotaSection (confirmation, re-entry guard while resetting,
+ * generation-guarded commits, success and failure notices), with adapters in place of configs.
  */
 
 import { useCallback, useState } from 'react';
@@ -16,6 +16,7 @@ import { getStatusFromError } from '@/utils/quota';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
 import { enrichQuotaInBackground } from '../quotaEnrichment';
 import { getQuotaMap, getQuotaSetter, type QuotaAdapter, type QuotaCardState } from '../providers';
+import { loadAccountResets } from '../resets/useAccountResets';
 
 const getQuotaState = (adapter: QuotaAdapter, file: AuthFileItem): QuotaCardState | undefined =>
   getQuotaMap(adapter)[getQuotaCacheKey(file)];
@@ -119,6 +120,10 @@ export function useQuotaActions(
             });
           } finally {
             setResettingQuotaName((current) => (current === cacheKey ? null : current));
+            // Only Codex spends reset credits here; re-read them whatever the outcome.
+            commitIfQuotaCacheCurrent(cacheGeneration, () =>
+              loadAccountResets([{ provider: 'codex', file }], 0)
+            );
           }
         },
       });

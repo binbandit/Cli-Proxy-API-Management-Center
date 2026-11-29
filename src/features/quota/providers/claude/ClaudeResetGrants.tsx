@@ -4,12 +4,9 @@ import { useNow } from '@/hooks/useNow';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useNotificationStore } from '@/stores';
 import { apiClient } from '@/services/api/client';
-import {
-  AnthropicResetGrantError,
-  type AnthropicResetGrantStatus,
-} from '@/services/api/claudeResetGrants';
 import type { AuthFileItem } from '@/types';
 import { normalizeAuthIndex } from '@/utils/quota';
+import { loadAccountResets, useAccountResets } from '../../resets/useAccountResets';
 import {
   resetGrantOperations,
   RETRY_WINDOW_MS,
@@ -17,14 +14,12 @@ import {
   resetGrantFailureMessageKey,
 } from './resetGrantOperations';
 import { selectResetGrant } from './selectResetGrant';
-import { readResetGrantsForCard, scheduleResetGrantRead } from './resetGrantReads';
 
-/** Card-owned reads; the session-scoped journal owns spending and ambiguous retries. */
+/** Grants come from the page's reset cache; the session-scoped journal owns spending. */
 export function useClaudeResetGrants(
   file: AuthFileItem,
   enabled: boolean,
   disabled: boolean,
-  refreshToken: unknown,
   onRefresh: () => void,
   displayName = file.name
 ) {
@@ -38,44 +33,19 @@ export function useClaudeResetGrants(
   const now = useNow();
   const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
   const key = JSON.stringify([file.name, authIndex]);
-  const [status, setStatus] = useState<AnthropicResetGrantStatus | null>(null);
+  const resets = useAccountResets(authIndex);
+  const status = resets?.source?.provider === 'claude' ? resets.source.status : null;
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  const [reload, setReload] = useState(0);
   const lock = useRef(false);
   const generation = useRef(0);
   useEffect(() => {
-    const version = ++generation.current;
-    setStatus(null);
     if (!enabled || disabled || !sessionActive || !authIndex) return;
-    let cancelled = false;
-    const current = () =>
-      !cancelled && version === generation.current && session === apiClient.getConnectionRevision();
-    const cancelRead = scheduleResetGrantRead(() => {
-      void readResetGrantsForCard(authIndex).then(
-        (result) => {
-          if (current()) {
-            setStatus(result);
-            setMessage('');
-          }
-        },
-        (error: unknown) => {
-          if (current()) {
-            setMessage(
-              error instanceof AnthropicResetGrantError && error.code === 'rate_limited'
-                ? 'rate_limited'
-                : 'read_error'
-            );
-          }
-        }
-      );
-    }, current);
-    return () => {
-      cancelled = true;
-      cancelRead();
-      generation.current += 1;
-    };
-  }, [authIndex, key, enabled, disabled, sessionActive, session, refreshToken, reload]);
+    loadAccountResets([{ provider: 'claude', file }]);
+  }, [file, authIndex, enabled, disabled, sessionActive]);
+  // A spend outcome must not land on a replacement account or connection.
+  useEffect(() => {
+    generation.current += 1;
+  }, [key, session]);
 
   const operation = resetGrantOperations.inspect(key);
   const pending = operation && !operation.code ? operation : undefined;
@@ -124,11 +94,12 @@ export function useClaudeResetGrants(
           );
         } finally {
           lock.current = false;
-          // A concurrent page-wide refresh can invalidate this read generation.
           // Release the local lock regardless, but never refresh a replacement account.
           setBusy(false);
-          setReload((value) => value + 1);
-          if (current()) onRefresh();
+          if (current()) {
+            loadAccountResets([{ provider: 'claude', file }], 0);
+            onRefresh();
+          }
         }
       },
     });
@@ -139,7 +110,15 @@ export function useClaudeResetGrants(
     busy,
     blocked,
     confirm,
-    message: pending ? (expired ? 'expired' : 'unknown') : message,
+    message: pending
+      ? expired
+        ? 'expired'
+        : 'unknown'
+      : resets?.error === 'rate_limited'
+        ? 'rate_limited'
+        : resets?.error && !status
+          ? 'read_error'
+          : '',
     buttonLabel: pending ? 'retry' : 'use',
   };
 }

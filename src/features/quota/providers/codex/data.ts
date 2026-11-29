@@ -38,6 +38,7 @@ import {
   createStatusError,
   isCodexFile,
   isDisabledAuthFile,
+  type CodexResetCreditsSummary,
 } from '@/utils/quota';
 import { normalizeAuthIndex } from '@/utils/authIndex';
 import type { QuotaProviderData } from '../types';
@@ -359,46 +360,49 @@ const fetchCodexSubscriptionActiveUntil = async (
   }
 };
 
+/** The reset-credits endpoint answered with a body it does not recognise. */
+class CodexResetCreditsPayloadError extends Error {}
+
+const requestCodexResetCredits = async (
+  authIndex: string,
+  requestHeader: Record<string, string>
+): Promise<CodexResetCreditsSummary> => {
+  const result = await apiCallApi.request(
+    {
+      authIndex,
+      method: 'GET',
+      url: CODEX_RATE_LIMIT_RESET_CREDITS_URL,
+      header: {
+        ...requestHeader,
+        Accept: 'application/json',
+        'OpenAI-Beta': 'codex-1',
+        Originator: 'Codex Desktop',
+      },
+    },
+    { timeout: CODEX_OPTIONAL_REQUEST_TIMEOUT_MS }
+  );
+  if (result.statusCode < 200 || result.statusCode >= 300) {
+    throw createStatusError(getApiCallErrorMessage(result), result.statusCode);
+  }
+  const summary = normalizeCodexResetCreditsPayload(result.body ?? result.bodyText);
+  if (summary.invalidPayload) throw new CodexResetCreditsPayloadError('invalid payload');
+  return summary;
+};
+
+/** Reads an account's banked reset credits; a failed read throws, with the status when known. */
+export const readCodexResetCredits = (file: AuthFileItem): Promise<CodexResetCreditsSummary> => {
+  const authIndex = normalizeAuthIndex(file['auth_index'] ?? file.authIndex);
+  if (!authIndex) return Promise.reject(new Error('missing auth index'));
+  return requestCodexResetCredits(authIndex, buildCodexRequestHeader(file));
+};
+
 const fetchCodexResetCredits = async (
   authIndex: string,
   requestHeader: Record<string, string>,
   t: TFunction
 ): Promise<CodexResetCreditsData> => {
   try {
-    const result = await apiCallApi.request(
-      {
-        authIndex,
-        method: 'GET',
-        url: CODEX_RATE_LIMIT_RESET_CREDITS_URL,
-        header: {
-          ...requestHeader,
-          Accept: 'application/json',
-          'OpenAI-Beta': 'codex-1',
-          Originator: 'Codex Desktop',
-        },
-      },
-      { timeout: CODEX_OPTIONAL_REQUEST_TIMEOUT_MS }
-    );
-
-    if (result.statusCode < 200 || result.statusCode >= 300) {
-      return {
-        availableCount: null,
-        applicableAvailableCount: null,
-        credits: [],
-        error: getApiCallErrorMessage(result),
-      };
-    }
-
-    const summary = normalizeCodexResetCreditsPayload(result.body ?? result.bodyText);
-    if (summary.invalidPayload) {
-      return {
-        availableCount: null,
-        applicableAvailableCount: null,
-        credits: [],
-        error: t('codex_quota.reset_credits_invalid_payload'),
-      };
-    }
-
+    const summary = await requestCodexResetCredits(authIndex, requestHeader);
     return {
       availableCount: summary.availableCount,
       applicableAvailableCount: summary.applicableAvailableCount,
@@ -410,7 +414,12 @@ const fetchCodexResetCredits = async (
       availableCount: null,
       applicableAvailableCount: null,
       credits: [],
-      error: err instanceof Error ? err.message : t('common.unknown_error'),
+      error:
+        err instanceof CodexResetCreditsPayloadError
+          ? t('codex_quota.reset_credits_invalid_payload')
+          : err instanceof Error
+            ? err.message
+            : t('common.unknown_error'),
     };
   }
 };

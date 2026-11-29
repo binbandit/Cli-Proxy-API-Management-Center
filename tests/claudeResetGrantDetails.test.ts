@@ -25,6 +25,8 @@ const grant = (overrides: Partial<AnthropicResetGrant> = {}): AnthropicResetGran
   usableNow: true,
   useRequiresLimit: true,
   percentUsed: {},
+  type: null,
+  givesBackWeekly: false,
   ...overrides,
 });
 const render = (grants: AnthropicResetGrant[]) =>
@@ -40,7 +42,7 @@ describe('Claude reset grant details', () => {
     expect(markup).toContain('class="codexResetCredits"');
     expect(markup).toContain('class="codexResetCreditRow"');
     expect(markup).toContain(resolveTimeZoneLabel());
-    expect(markup).toContain('Launch · 2 / 3 resets remaining');
+    expect(markup).toContain('5-hour reset (Launch) · 2 / 3 resets remaining');
     expect(markup).toContain(formatInstantShort(expiry));
     expect(markup).toContain('class="quotaResetRelative"');
     expect(markup).toContain('in 11 days');
@@ -75,18 +77,16 @@ describe('Claude reset grant details', () => {
     expect(markup).not.toContain('<button');
   });
 
-  test.each(['en', 'zh-CN', 'zh-TW', 'ru', 'vi'])(
-    'translates fallback labels in %s',
-    async (lng) => {
-      await i18n.changeLanguage(lng);
-      try {
-        const markup = render([grant({ label: '', endsAt: null })]);
-        expect(markup).toContain(i18n.t('claude_reset.grant_number', { index: 1 }));
-        expect(markup).toContain(i18n.t('claude_reset.expiry_unknown'));
-        expect(markup).not.toContain('claude_reset.');
-      } finally {
-        await i18n.changeLanguage('en');
-      }
+  test.each(['en', 'zh-CN', 'zh-TW', 'ru', 'vi'])('translates kind labels in %s', async (lng) => {
+    await i18n.changeLanguage(lng);
+    try {
+      const markup = render([grant({ label: '', endsAt: null, givesBackWeekly: true })]);
+      expect(markup).toContain(i18n.t('quota_resets.kind_fable'));
+      expect(markup).toContain(i18n.t('claude_reset.expiry_unknown'));
+      expect(markup).not.toContain('claude_reset.');
+      expect(markup).not.toContain('quota_resets.');
+    } finally {
+      await i18n.changeLanguage('en');
     }
-  );
+  });
 });
