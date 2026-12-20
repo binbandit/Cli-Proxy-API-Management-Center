@@ -351,6 +351,42 @@ export interface Projection {
   nextReset: ResetMark | null;
 }
 
+/** The common interval between the last refill and the next, even for staggered accounts. */
+export function poolBurndown(pool: Pool, now: number, projection?: Projection) {
+  const period = pool.periodMs ?? DAY_MS;
+  const resets = pool.accounts
+    .map((account) => account.resetAt)
+    .filter((at): at is number => at !== null && at > now && at <= now + period);
+  const end = Math.min(...resets);
+  const start = Math.max(now, ...resets) - period;
+  const accounts = pool.accounts.map((account) => {
+    const samples =
+      account.recentSamples.length && (pool.kind === '5h' || !account.samples.length)
+        ? account.recentSamples
+        : account.samples;
+    return { ...account, samples: samples.filter((point) => point.at >= start && point.at <= now) };
+  });
+  // A missing account is unknown, not an empty balance.
+  const from = Math.max(...accounts.map((account) => account.samples[0]?.at ?? now));
+  const recorded =
+    from < now
+      ? recordedSeries({ ...pool, accounts }, from, now, Math.max(MINUTE_MS, (now - from) / 180))
+      : [{ at: now, value: poolRemaining(pool) }];
+
+  // Between refills demand is constant until the pool runs dry. At a refill,
+  // projectPool emits two values at the same instant. Use the one before the jump.
+  const projected: ChartPoint[] = [];
+  const beforeReset = projection?.points.find((point) => point.at === end);
+  if (projection && beforeReset) {
+    projected.push(recorded[recorded.length - 1]);
+    if (projection.poolEmpty !== null && projection.poolEmpty > now && projection.poolEmpty < end) {
+      projected.push({ at: projection.poolEmpty, value: 0 });
+    }
+    projected.push(beforeReset);
+  }
+  return { recorded, projected };
+}
+
 /**
  * Project the pool forward. Demand stays at the given per-account rates, and each account
  * keeps its share of it, as a pacing plugin or round-robin would route it. When an

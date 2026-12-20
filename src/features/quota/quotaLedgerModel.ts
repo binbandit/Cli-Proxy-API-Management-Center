@@ -8,6 +8,7 @@ import type {
   MetaQuotaState,
   XaiQuotaState,
 } from '@/types';
+import type { ChartPoint } from './pool/poolModel';
 import type { QuotaCardState } from './providers';
 import {
   resolveAntigravityBucketLabelKey,
@@ -21,6 +22,7 @@ export interface LedgerWindow {
   remaining: number | null;
   resetAtMs: number | null;
   periodHours: number | null;
+  readings?: ChartPoint[];
 }
 
 const percent = (value: number | null | undefined) =>
@@ -62,7 +64,8 @@ export function ledgerWindows(
     }));
   }
   if (type === 'antigravity' || type === 'plugin') {
-    return (quota as AntigravityQuotaState).groups.flatMap((group) => {
+    const { groups, history, serverTimeOffsetMs } = quota as AntigravityQuotaState;
+    return groups.flatMap((group) => {
       const source = type === 'antigravity' ? antigravityPoolLabel(group.label) : null;
       if (source && poolLabel && source !== poolLabel) return [];
       return group.buckets.map((row) => {
@@ -74,11 +77,16 @@ export function ledgerWindows(
           else if (key) label = t(`antigravity_quota.${key}`);
           if (!poolLabel) label = `${source} · ${label}`;
         }
+        const id = `${group.id}:${row.id}`;
+        const reset = instant(row.resetAtMs);
         return {
-          id: `${group.id}:${row.id}`,
+          id,
+          readings: poolLabel
+            ? undefined
+            : history?.get(id)?.map(({ at, remaining }) => ({ at, value: remaining })),
           label,
           remaining: percent(row.remainingFraction * 100),
-          resetAtMs: instant(row.resetAtMs),
+          resetAtMs: reset === null ? null : reset - (serverTimeOffsetMs ?? 0),
           periodHours: row.periodHours ?? null,
         };
       });

@@ -5,8 +5,10 @@ import { getAuthFileIcon, getTypeLabel } from '@/features/authFiles/constants';
 import { DAY_MS, MINUTE_MS } from '@/utils/time/durations';
 import { TYPICAL_RATE_SPAN_MS, type FutureUsageId } from '../constants';
 import { PoolChart, type ChartResetMark } from './PoolChart';
+import { QuotaBurndown } from './QuotaBurndown';
 import {
   burnRates,
+  poolBurndown,
   poolCapacity,
   poolRemaining,
   projectPool,
@@ -134,8 +136,12 @@ export function PoolCard({
       metric === 'drain' && viewStart < now
         ? recordedDrain(pool, recordFrom, now, step, burnSpanMs)
         : [];
-    return { burn, projection, recorded, resets, drain };
-  }, [pool, burnSpanMs, future, metric, now, viewStart, viewEnd]);
+    const burndown =
+      providerType === 'antigravity'
+        ? poolBurndown(pool, now, shares.size || future === 'idle' ? projection : undefined)
+        : null;
+    return { burn, projection, recorded, resets, drain, burndown };
+  }, [pool, providerType, burnSpanMs, future, metric, now, viewStart, viewEnd]);
 
   const horizonLabel = formatDate(now + HORIZON_MS, locale);
   const notBy = t('quota_management.stat_not_by', { date: horizonLabel });
@@ -238,6 +244,10 @@ export function PoolCard({
           ))}
         </dl>
       </div>
+
+      {model.burndown && (
+        <QuotaBurndown {...model.burndown} label={title} capacity={capacity} period={pool.kind} />
+      )}
 
       <PoolChart
         color={color}

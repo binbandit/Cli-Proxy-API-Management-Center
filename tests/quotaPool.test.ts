@@ -4,6 +4,7 @@ import {
   buildPools,
   burnRates,
   consumedBetween,
+  poolBurndown,
   poolCapacity,
   poolRemaining,
   projectPool,
@@ -181,6 +182,80 @@ describe('plan weights', () => {
 
   test('mixed plans keep their ratio with the smallest plan counting as one', () => {
     expect(pool([5, 20]).accounts.map((item) => item.weight)).toEqual([1, 4]);
+  });
+});
+
+describe('Antigravity cycle burndown', () => {
+  test('uses the short window history and stops before the first refill', () => {
+    const subject: Pool = {
+      ...pool(
+        [
+          account({
+            authIndex: 'a',
+            remaining: 50,
+            resetAt: NOW + 2 * HOUR,
+            recentSamples: [
+              { at: NOW - 4 * HOUR, remaining: 5 },
+              { at: NOW - 3 * HOUR, remaining: 97 },
+              { at: NOW - HOUR, remaining: 60 },
+            ],
+          }),
+        ],
+        5 * HOUR
+      ),
+      kind: '5h',
+    };
+    const projection = projectPool(subject, {
+      now: NOW,
+      horizon: NOW + 8 * HOUR,
+      stepMs: HOUR,
+      shares: new Map([['a', 10]]),
+    });
+    const { recorded, projected } = poolBurndown(subject, NOW, projection);
+    expect(recorded[0]).toEqual({ at: NOW - 3 * HOUR, value: 97 });
+    expect(recorded[recorded.length - 1]).toEqual({ at: NOW, value: 50 });
+    expect(projected).toEqual([
+      { at: NOW, value: 50 },
+      { at: NOW + 2 * HOUR, value: 30 },
+    ]);
+  });
+
+  test('uses the overlap of staggered weekly cycles and includes the instant of exhaustion', () => {
+    const samples = [
+      { at: NOW - 6 * DAY, remaining: 95 },
+      { at: NOW - DAY, remaining: 50 },
+    ];
+    const subject = pool([
+      account({ authIndex: 'a', weight: 2, remaining: 20, resetAt: NOW + DAY, samples }),
+      account({ authIndex: 'b', remaining: 10, resetAt: NOW + 5 * DAY, samples }),
+    ]);
+    const projection = projectPool(subject, {
+      now: NOW,
+      horizon: NOW + 7 * DAY,
+      stepMs: HOUR,
+      shares: new Map([
+        ['a', 8],
+        ['b', 2],
+      ]),
+    });
+    const { recorded, projected } = poolBurndown(subject, NOW, projection);
+    expect(recorded[0]).toEqual({ at: NOW - DAY, value: 150 });
+    expect(projected).toEqual([
+      { at: NOW, value: 50 },
+      { at: NOW + 5 * HOUR, value: 0 },
+      { at: NOW + DAY, value: 0 },
+    ]);
+  });
+
+  test('does not invent a previous reading when an account has no history', () => {
+    const subject = pool([
+      account({ authIndex: 'a', remaining: 0, samples: [{ at: NOW - HOUR, remaining: 40 }] }),
+      account({ authIndex: 'b', remaining: 65 }),
+    ]);
+    expect(poolBurndown(subject, NOW)).toEqual({
+      recorded: [{ at: NOW, value: 65 }],
+      projected: [],
+    });
   });
 });
 

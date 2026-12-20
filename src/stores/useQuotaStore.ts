@@ -3,6 +3,7 @@
  */
 
 import { create } from 'zustand';
+import { withAntigravityHistory } from '@/features/quota/providers/antigravity/history';
 import { getQuotaCacheFileName } from '@/utils/quota/identity';
 import type {
   AntigravityQuotaState,
@@ -58,9 +59,20 @@ export const useQuotaStore = create<QuotaStoreState>((set) => ({
   pluginQuota: {},
   xaiQuota: {},
   setAntigravityQuota: (updater) =>
-    set((state) => ({
-      antigravityQuota: resolveUpdater(updater, state.antigravityQuota),
-    })),
+    set((state) => {
+      const previous = state.antigravityQuota;
+      const next = resolveUpdater(updater, previous);
+      if (next === previous) return state;
+      const at = Date.now();
+      return {
+        antigravityQuota: Object.fromEntries(
+          Object.entries(next).map(([key, quota]) => [
+            key,
+            withAntigravityHistory(previous[key], quota, at),
+          ])
+        ),
+      };
+    }),
   setClaudeQuota: (updater) =>
     set((state) => {
       const next = resolveUpdater(updater, state.claudeQuota);

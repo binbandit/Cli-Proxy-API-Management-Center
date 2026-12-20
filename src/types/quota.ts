@@ -2,6 +2,8 @@
  * Quota management types.
  */
 
+import type { QuotaSample } from './lamplighter';
+
 // Theme types
 export type ThemeColors = { bg: string; text: string; border?: string };
 export type TypeColorSet = { light: ThemeColors; dark?: ThemeColors };
@@ -260,6 +262,8 @@ export interface AntigravityQuotaBucket {
 export interface AntigravityQuotaState {
   status: 'idle' | 'loading' | 'success' | 'error';
   groups: AntigravityQuotaGroup[];
+  /** Manual readings in the current session, keyed by model group and quota window. */
+  history?: ReadonlyMap<string, QuotaSample[]>;
   subscription?: AntigravityQuotaSubscription | null;
   serverTimeOffsetMs?: number | null;
   error?: string;

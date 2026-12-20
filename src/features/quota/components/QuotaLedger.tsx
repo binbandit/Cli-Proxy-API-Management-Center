@@ -7,6 +7,7 @@ import { getQuotaDisplayName } from '@/utils/quota/identity';
 import { buildResetDisplay } from '@/utils/quota';
 import { useNow } from '@/hooks/useNow';
 import { ledgerWindows, maskQuotaEmail, type LedgerWindow } from '../quotaLedgerModel';
+import { QuotaBurndown } from '../pool/QuotaBurndown';
 import type { QuotaProviderType } from '../providers/types';
 import { QuotaCard, type QuotaCardProps } from './QuotaCard';
 import { QUOTA_PROGRESS_HIGH_THRESHOLD, QUOTA_PROGRESS_MEDIUM_THRESHOLD } from './QuotaMeter';
@@ -49,6 +50,15 @@ function Meter({ window }: { window: LedgerWindow }) {
         <span className={level} style={{ width: `${window.remaining ?? 0}%` }} />
       </div>
       <ResetTime at={window.resetAtMs} />
+      {window.readings && (
+        <QuotaBurndown
+          label={window.label}
+          recorded={window.readings}
+          capacity={100}
+          resetAt={window.resetAtMs}
+          periodHours={window.periodHours}
+        />
+      )}
     </div>
   );
 }
