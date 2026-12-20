@@ -208,6 +208,23 @@ export function PoolCard({
         <div className={styles.headline}>
           <strong>{formatPoolPercent(remaining)}</strong>
           <span>{t('quota_management.pool_of', { capacity: formatPoolPercent(capacity) })}</span>
+          {providerType === 'antigravity' && capacity > 0 && (
+            <svg className={styles.ring} viewBox="0 0 38 38" aria-hidden="true">
+              <circle cx="19" cy="19" r="16" stroke="var(--border-color)" />
+              {remaining > 0 && (
+                <circle
+                  cx="19"
+                  cy="19"
+                  r="16"
+                  pathLength={100}
+                  stroke={color}
+                  strokeLinecap="round"
+                  strokeDasharray={100}
+                  strokeDashoffset={100 * (1 - remaining / capacity)}
+                />
+              )}
+            </svg>
+          )}
           {weightNotes.length > 0 && (
             <span className={styles.weights}>{weightNotes.join(' · ')}</span>
           )}

@@ -1583,7 +1583,7 @@
     "meta_credentials": "{{count}} учётных данных",
     "meta_loaded": "{{count}} загружено",
     "empty_title": "Нет учётных данных с квотами",
-    "empty_desc": "Подключите учётные данные Antigravity, Claude, Codex, xAI или Kimi, чтобы отслеживать квоту здесь.",
+    "empty_desc": "Подключите аккаунт Claude, Codex или Antigravity либо добавьте учётные данные, поддерживаемые плагином квот.",
     "soonest_row_hint": "Восстановится первым у этих учётных данных",
     "show_emails": "Показать почту",
     "hide_emails": "Скрыть почту",

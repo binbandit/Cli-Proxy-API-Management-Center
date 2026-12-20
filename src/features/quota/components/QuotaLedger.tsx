@@ -55,6 +55,8 @@ function Meter({ window }: { window: LedgerWindow }) {
 
 export type QuotaLedgerRowProps = QuotaCardProps & {
   showEmails: boolean;
+  /** A row inside a pool only shows windows belonging to that pool. */
+  poolLabel?: string;
   /** Windows recorded in the background, shown until the user fetches this account. */
   recordedWindows?: LedgerWindow[];
   /** Freshness of the recorded windows, or why the last background read failed. */
@@ -65,11 +67,13 @@ export function QuotaLedgerRow(props: QuotaLedgerRowProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const { entry, quota, canRefresh, onRefresh, showEmails, recordedWindows = [] } = props;
-  const fetchedWindows = ledgerWindows(entry.type, quota, t);
+  const fetchedWindows = ledgerWindows(entry.type, quota, t, props.poolLabel);
   // A fetch the user asked for wins; until then the background recording stands in.
   const showFetched =
     fetchedWindows.length > 0 && (quota?.status === 'success' || recordedWindows.length === 0);
   const windows = showFetched ? fetchedWindows : recordedWindows;
+  const visibleWindows = entry.type === 'antigravity' ? windows : windows.slice(0, 3);
+  const grouped = entry.type === 'antigravity' && !props.poolLabel;
   const fullName = getQuotaDisplayName(entry.file);
   const name = showEmails ? fullName : maskQuotaEmail(fullName);
   const busy = quota?.status === 'loading' || props.resetting;
@@ -93,9 +97,9 @@ export function QuotaLedgerRow(props: QuotaLedgerRowProps) {
             <span className={styles.recordedNote}>{props.recordedNote}</span>
           )}
         </div>
-        <div className={styles.metrics}>
-          {windows.length ? (
-            windows.slice(0, 3).map((window) => <Meter key={window.id} window={window} />)
+        <div className={grouped ? styles.groupedMetrics : styles.metrics}>
+          {visibleWindows.length ? (
+            visibleWindows.map((window) => <Meter key={window.id} window={window} />)
           ) : (
             <span className={styles.status} role={quota?.status === 'error' ? 'alert' : 'status'}>
               {t(

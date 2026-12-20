@@ -12,6 +12,7 @@ const file = (name: string, provider: string, extra: Partial<AuthFileItem> = {})
   ({ name, provider, ...extra }) as AuthFileItem;
 
 const FILES: AuthFileItem[] = [
+  file('antigravity-a.json', 'antigravity'),
   file('codex-a.json', 'codex'),
   file('claude-a.json', 'claude'),
   file('kimi-a.json', 'kimi'), // built-in quota, but not shown on this page
@@ -19,13 +20,15 @@ const FILES: AuthFileItem[] = [
   file('grok-a.json', 'grok'), // xAI alias, not shown on this page
   file('gemini-a.json', 'gemini'), // no quota support
   file('claude-off.json', 'claude', { disabled: true }), // disabled
+  file('antigravity-off.json', 'antigravity', { disabled: true }),
 ];
 
 describe('resolveQuotaProviderType', () => {
-  test('keeps the page to Claude, Codex and plugin quotas', () => {
+  test('supports Claude, Codex, Antigravity and plugin quotas', () => {
     expect(resolveQuotaProviderType(file('a', 'claude'))).toBe('claude');
     expect(resolveQuotaProviderType(file('a', 'codex'))).toBe('codex');
-    for (const provider of ['grok', 'xai', 'antigravity', 'kimi', 'devin', 'meta', 'gemini']) {
+    expect(resolveQuotaProviderType(file('a', 'Antigravity'))).toBe('antigravity');
+    for (const provider of ['grok', 'xai', 'kimi', 'devin', 'meta', 'gemini']) {
       expect(resolveQuotaProviderType(file('a', provider))).toBeNull();
     }
     expect(resolveQuotaProviderType(file('a', 'claude', { disabled: true }))).toBeNull();
@@ -46,6 +49,7 @@ describe('classifyQuotaFiles', () => {
       'claude-a.json',
       'codex-a.json',
       'codex-b.json',
+      'antigravity-a.json',
     ]);
   });
 });
@@ -53,9 +57,10 @@ describe('classifyQuotaFiles', () => {
 describe('buildTabCounts', () => {
   test('counts per provider plus an all total, zero-filling empty tabs', () => {
     expect(buildTabCounts(classifyQuotaFiles(FILES))).toEqual({
-      all: 3,
+      all: 4,
       claude: 1,
       codex: 2,
+      antigravity: 1,
       plugin: 0,
     });
   });
@@ -65,13 +70,16 @@ describe('filterEntriesByTab', () => {
   const entries = classifyQuotaFiles(FILES);
 
   test("passes everything through on the 'all' tab", () => {
-    expect(filterEntriesByTab(entries, 'all')).toHaveLength(3);
+    expect(filterEntriesByTab(entries, 'all')).toHaveLength(4);
   });
 
   test('filters to a single provider', () => {
     expect(filterEntriesByTab(entries, 'codex').map((entry) => entry.file.name)).toEqual([
       'codex-a.json',
       'codex-b.json',
+    ]);
+    expect(filterEntriesByTab(entries, 'antigravity').map((entry) => entry.file.name)).toEqual([
+      'antigravity-a.json',
     ]);
     expect(filterEntriesByTab(entries, 'plugin')).toEqual([]);
   });

@@ -124,6 +124,32 @@ describe('building pools', () => {
     expect(poolRemaining(claude)).toBe(270);
     expect(pools[1].periodMs).toBeNull();
   });
+
+  test('keeps the two Antigravity pools separate for a single credential', () => {
+    const groups = ['Gemini', 'Claude / GPT'].flatMap(
+      (label, index) =>
+        lamplighterAccount(
+          'ag',
+          [
+            { id: '5h', kind: '5h', remaining: 90 },
+            { id: 'weekly', kind: '7d', remaining: index === 0 ? 72 : 0 },
+          ],
+          label
+        ).groups
+    );
+    const antigravity = { ...status.accounts[0], authIndex: 'ag', provider: 'antigravity', groups };
+    const pools = buildPools({
+      status: { ...status, accounts: [status.accounts[0], antigravity] },
+      history: null,
+      recent: null,
+      weightOf: () => 1,
+    });
+    expect(pools.map((item) => [item.provider, item.sourceLabel, poolRemaining(item)])).toEqual([
+      ['claude', 'Claude', 40],
+      ['antigravity', 'Gemini', 72],
+      ['antigravity', 'Claude / GPT', 0],
+    ]);
+  });
 });
 
 describe('plan weights', () => {

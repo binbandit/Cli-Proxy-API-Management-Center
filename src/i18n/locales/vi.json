@@ -1536,7 +1536,7 @@
     "meta_credentials": "{{count}} credential",
     "meta_loaded": "{{count}} đã tải",
     "empty_title": "Không có credential hỗ trợ quota",
-    "empty_desc": "Kết nối credential Antigravity, Claude, Codex, xAI hoặc Kimi để theo dõi quota tại đây.",
+    "empty_desc": "Kết nối tài khoản Claude, Codex hoặc Antigravity, hoặc thêm thông tin xác thực được plugin theo dõi hạn mức hỗ trợ.",
     "soonest_row_hint": "Khôi phục sớm nhất trên credential này",
     "show_emails": "Hiện email",
     "hide_emails": "Ẩn email",

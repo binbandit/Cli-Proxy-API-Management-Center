@@ -1,10 +1,8 @@
 /**
  * Quota page: one chart per quota pool, built from the Lamplighter plugin's readings.
  *
- * Opening the page never calls a provider. Lamplighter reads every account in the
- * background and from live traffic, and the page polls its stored readings. Accounts the
- * plugin does not track (Devin, Meta, plugin quotas, or every account when the plugin is
- * missing) keep the per-account rows, which call the provider only when asked.
+ * The page polls Lamplighter's stored readings. Credentials without a usable reading
+ * keep a manual quota row. Banked resets are read separately for Claude and Codex.
  *
  * Kept from the previous page: the cacheGeneration session guard with request-id dedupe,
  * pruning quota caches when credentials disappear, and the single header-refresh slot.
@@ -47,7 +45,6 @@ import {
   TYPICAL_RATE_SPAN_MS,
   type FutureUsageId,
   type PoolMetricId,
-  type QuotaPageProvider,
   type QuotaTabId,
 } from './constants';
 import {
@@ -91,9 +88,6 @@ function historyRangeFor(lookbackMs: number): LamplighterRange {
 
 const authIndexOf = (file: AuthFileItem) =>
   normalizeAuthIndex(file['auth_index'] ?? file.authIndex);
-
-const isPageProvider = (provider: string): provider is QuotaPageProvider =>
-  QUOTA_TAB_ORDER.some((type) => type === provider);
 
 export function QuotaPage() {
   const { t, i18n } = useTranslation();
@@ -269,38 +263,42 @@ export function QuotaPage() {
   /* ---------- Pools ---------- */
 
   const ready = feed.phase === 'ready' ? feed : null;
-  const fileNameByIndex = useMemo(
-    () => new Map(entries.map((entry) => [authIndexOf(entry.file) ?? '', entry.file.name])),
-    [entries]
-  );
   const trackedAccounts = useMemo(
     () => new Map((ready?.status.accounts ?? []).map((account) => [account.authIndex, account])),
     [ready]
   );
   const pools = useMemo(() => {
     if (!ready) return [];
+    // A recording may outlive a credential that was disabled or removed.
+    const accounts = ready.status.accounts.filter(
+      (account) =>
+        entryByIndex.get(account.authIndex)?.type === normalizeProviderId(account.provider)
+    );
     const weightOf = (account: LamplighterAccount) =>
-      ready.status.accountWeights[fileNameByIndex.get(account.authIndex) ?? ''] ??
+      ready.status.accountWeights[entryByIndex.get(account.authIndex)?.file.name ?? ''] ??
       account.defaultWeight;
     return buildPools({
-      status: ready.status,
+      status: { ...ready.status, accounts },
       history: ready.history,
       recent: ready.recent,
       weightOf,
     });
-  }, [ready, fileNameByIndex]);
-  const visiblePools = pools.filter((pool) => {
-    const provider = normalizeProviderId(pool.provider);
-    return isPageProvider(provider) && (tab === 'all' || provider === tab);
-  });
+  }, [ready, entryByIndex]);
+  const visiblePools = pools.filter(
+    (pool) => tab === 'all' || normalizeProviderId(pool.provider) === tab
+  );
 
-  // Rows without a pool: everything the plugin does not track, or all rows without it.
+  // Lamplighter can list a credential before it has recorded any windows.
+  const pooledIndexes = useMemo(
+    () => new Set(pools.flatMap((pool) => pool.accounts.map((account) => account.authIndex))),
+    [pools]
+  );
   const untrackedEntries = useMemo(
     () =>
       feed.phase === 'loading'
         ? []
-        : tabEntries.filter((entry) => !trackedAccounts.has(authIndexOf(entry.file) ?? '')),
-    [feed.phase, tabEntries, trackedAccounts]
+        : tabEntries.filter((entry) => !pooledIndexes.has(authIndexOf(entry.file) ?? '')),
+    [feed.phase, tabEntries, pooledIndexes]
   );
 
   /* ---------- Rows ---------- */
@@ -336,7 +334,7 @@ export function QuotaPage() {
 
   const renderRow = (
     entry: QuotaFileEntry,
-    extra?: { windows: LedgerWindow[]; note: ReactNode }
+    extra?: { poolLabel: string; windows: LedgerWindow[]; note: ReactNode }
   ) => (
     <QuotaLedgerRow
       key={`${entry.type}:${getQuotaCacheKey(entry.file)}`}
@@ -348,6 +346,7 @@ export function QuotaPage() {
       entranceDelayMs={null}
       displayName={displayNameFor(getQuotaDisplayName(entry.file))}
       showEmails={showEmails}
+      poolLabel={extra?.poolLabel}
       recordedWindows={extra?.windows}
       recordedNote={extra?.note}
       onRefresh={() => {
@@ -361,9 +360,6 @@ export function QuotaPage() {
 
   /* ---------- Header action ---------- */
 
-  const trackedCount = entries.filter((entry) =>
-    trackedAccounts.has(authIndexOf(entry.file) ?? '')
-  ).length;
   const loadedCount = entries.filter((entry) => getQuota(entry)?.status === 'success').length;
 
   const readiness = ready ? lamplighterReadiness(ready.status) : null;
@@ -409,7 +405,7 @@ export function QuotaPage() {
         totalCount={entries.length}
         detail={
           ready
-            ? t('quota_management.meta_tracked', { count: trackedCount })
+            ? t('quota_management.meta_tracked', { count: pooledIndexes.size })
             : loadedCount > 0
               ? t('quota_management.meta_loaded', { count: loadedCount })
               : undefined
@@ -630,6 +626,7 @@ export function QuotaPage() {
                         if (!entry) return null;
                         const tracked = trackedAccounts.get(account.authIndex);
                         return renderRow(entry, {
+                          poolLabel: pool.sourceLabel,
                           windows: recordedWindows(tracked, pool.sourceLabel),
                           note: accountNote(tracked, account.observedAt),
                         });

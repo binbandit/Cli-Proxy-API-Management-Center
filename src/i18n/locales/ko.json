@@ -1580,7 +1580,7 @@
     "meta_credentials": "자격 증명 {{count}}개",
     "meta_loaded": "{{count}}개 로드됨",
     "empty_title": "할당량 확인 가능한 자격 증명 없음",
-    "empty_desc": "여기에서 할당량을 추적하려면 Antigravity, Claude, Codex, xAI 또는 Kimi 자격 증명을 연결하세요.",
+    "empty_desc": "Claude, Codex 또는 Antigravity 계정을 연결하거나 할당량 플러그인이 지원하는 자격 증명을 추가하세요.",
     "soonest_row_hint": "이 자격 증명에서 가장 먼저 복구됨",
     "show_emails": "이메일 표시",
     "hide_emails": "이메일 숨기기",

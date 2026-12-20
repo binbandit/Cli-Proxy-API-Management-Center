@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { TFunction } from 'i18next';
-import type { ClaudeQuotaState } from '@/types';
+import type { AntigravityQuotaState, ClaudeQuotaState } from '@/types';
 import { ledgerWindows, maskQuotaEmail } from '@/features/quota/quotaLedgerModel';
+import { buildAntigravityQuotaGroups } from '@/utils/quota/builders';
 
 const t = ((key: string) => key) as TFunction;
 
@@ -23,6 +24,37 @@ describe('quota ledger reporting', () => {
       )[0].remaining
     ).toBeNull();
   });
+  test('Antigravity refresh shows both groups standalone and only the active group in a pool', () => {
+    const resetTime = '2026-12-20T12:00:00Z';
+    const quota: AntigravityQuotaState = {
+      status: 'success',
+      groups: buildAntigravityQuotaGroups({
+        groups: ['Gemini Models', 'Claude and GPT models'].map((displayName, index) => ({
+          displayName,
+          buckets: [
+            { window: '5h', remainingFraction: index === 0 ? 0.85 : 0.15 },
+            { window: 'weekly', remainingFraction: index === 0 ? 0.5 : 0, resetTime },
+          ],
+        })),
+      }),
+    };
+    const all = ledgerWindows('antigravity', quota, t);
+    expect(all.map((row) => row.label)).toEqual([
+      'Gemini · quota_management.window_5h',
+      'Gemini · quota_management.window_7d',
+      'Claude / GPT · quota_management.window_5h',
+      'Claude / GPT · quota_management.window_7d',
+    ]);
+    const gemini = ledgerWindows('antigravity', quota, t, 'Gemini');
+    const claude = ledgerWindows('antigravity', quota, t, 'Claude / GPT');
+    expect(gemini.map((row) => row.remaining)).toEqual([85, 50]);
+    expect(claude.map((row) => row.remaining)).toEqual([15, 0]);
+    expect(claude[1]).toMatchObject({
+      label: 'quota_management.window_7d',
+      resetAtMs: Date.parse(resetTime),
+    });
+  });
+
   test('unknown fractions and zero limits remain unknown', () => {
     expect(
       ledgerWindows(

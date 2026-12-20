@@ -9,6 +9,10 @@ import type {
   XaiQuotaState,
 } from '@/types';
 import type { QuotaCardState } from './providers';
+import {
+  resolveAntigravityBucketLabelKey,
+  resolveAntigravityGroupLabelKey,
+} from './providers/antigravity/labels';
 import type { QuotaProviderType } from './providers/types';
 
 export interface LedgerWindow {
@@ -26,11 +30,24 @@ const remaining = (used: number | null | undefined) =>
 const instant = (value: number | null | undefined) =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 
+/** Lamplighter shortens the model group names returned by Antigravity. */
+function antigravityPoolLabel(label: string): string {
+  switch (resolveAntigravityGroupLabelKey(label)) {
+    case 'group_gemini_models':
+      return 'Gemini';
+    case 'group_claude_gpt_models':
+      return 'Claude / GPT';
+    default:
+      return label.trim().replace(/\s+/g, ' ');
+  }
+}
+
 /** Present the same observations as the provider cards; missing values stay unknown. */
 export function ledgerWindows(
   type: QuotaProviderType,
   quota: QuotaCardState | undefined,
-  t: TFunction
+  t: TFunction,
+  poolLabel?: string
 ): LedgerWindow[] {
   if (!quota || (quota.status !== 'success' && type !== 'claude')) return [];
   if (type === 'claude' || type === 'codex') {
@@ -45,15 +62,27 @@ export function ledgerWindows(
     }));
   }
   if (type === 'antigravity' || type === 'plugin') {
-    return (quota as AntigravityQuotaState).groups.flatMap((group) =>
-      group.buckets.map((row) => ({
-        id: `${group.id}:${row.id}`,
-        label: row.label,
-        remaining: percent(row.remainingFraction * 100),
-        resetAtMs: instant(row.resetAtMs),
-        periodHours: row.periodHours ?? null,
-      }))
-    );
+    return (quota as AntigravityQuotaState).groups.flatMap((group) => {
+      const source = type === 'antigravity' ? antigravityPoolLabel(group.label) : null;
+      if (source && poolLabel && source !== poolLabel) return [];
+      return group.buckets.map((row) => {
+        let label = row.label;
+        if (source) {
+          const key = resolveAntigravityBucketLabelKey(row.label, row.window);
+          if (key === 'five_hour_limit') label = t('quota_management.window_5h');
+          else if (key === 'weekly_limit') label = t('quota_management.window_7d');
+          else if (key) label = t(`antigravity_quota.${key}`);
+          if (!poolLabel) label = `${source} · ${label}`;
+        }
+        return {
+          id: `${group.id}:${row.id}`,
+          label,
+          remaining: percent(row.remainingFraction * 100),
+          resetAtMs: instant(row.resetAtMs),
+          periodHours: row.periodHours ?? null,
+        };
+      });
+    });
   }
   if (type === 'kimi') {
     return (quota as KimiQuotaState).rows.map((row) => ({

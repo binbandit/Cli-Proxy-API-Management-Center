@@ -7,13 +7,14 @@ import type { QuotaProviderType } from './providers/types';
 export const QUOTA_TAB_ORDER = [
   'claude',
   'codex',
+  'antigravity',
   'plugin',
 ] as const satisfies readonly QuotaProviderType[];
 
 export type QuotaPageProvider = (typeof QUOTA_TAB_ORDER)[number];
 export type QuotaTabId = 'all' | QuotaPageProvider;
 
-/** 与 useRevealGroup 的 GROUP_MAX_TOTAL 一致：卡片级联总预算 360ms。 */
+/** Match useRevealGroup's total card entrance budget. */
 export const CARD_ENTRANCE_BUDGET_MS = 360;
 
 /** Chart metric: the pool's remaining quota, or how fast it is used. */

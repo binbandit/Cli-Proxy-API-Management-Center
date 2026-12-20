@@ -1578,7 +1578,7 @@
     "meta_credentials": "{{count}} 个凭证",
     "meta_loaded": "{{count}} 个已加载",
     "empty_title": "暂无可查额度的凭证",
-    "empty_desc": "接入 Antigravity、Claude、Codex、xAI 或 Kimi 凭证后即可在此查看额度。",
+    "empty_desc": "接入 Claude、Codex 或 Antigravity 账号，或添加额度插件支持的凭证。",
     "soonest_row_hint": "该凭证中最先恢复",
     "show_emails": "显示邮箱",
     "hide_emails": "隐藏邮箱",

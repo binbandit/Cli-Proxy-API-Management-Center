@@ -62,8 +62,8 @@ export function localMidnights(from: number, to: number): number[] {
 const POOL_COLORS: Record<string, string> = {
   claude: '#e5835f',
   chatgpt: '#7ea3f7',
-  gemini: '#3fb5d4',
-  'claude / gpt': '#c08af7',
+  gemini: '#e3b341',
+  'claude / gpt': '#e3b341',
   kimi: '#e3b341',
   grok: '#a1a1aa',
   fable: '#ef7fb9',
