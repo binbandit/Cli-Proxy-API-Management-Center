@@ -7,7 +7,6 @@ import { getQuotaDisplayName } from '@/utils/quota/identity';
 import { buildResetDisplay } from '@/utils/quota';
 import { useNow } from '@/hooks/useNow';
 import { ledgerWindows, maskQuotaEmail, type LedgerWindow } from '../quotaLedgerModel';
-import { QuotaBurndown } from '../pool/QuotaBurndown';
 import type { QuotaProviderType } from '../providers/types';
 import { QuotaCard, type QuotaCardProps } from './QuotaCard';
 import { QUOTA_PROGRESS_HIGH_THRESHOLD, QUOTA_PROGRESS_MEDIUM_THRESHOLD } from './QuotaMeter';
@@ -50,15 +49,6 @@ function Meter({ window }: { window: LedgerWindow }) {
         <span className={level} style={{ width: `${window.remaining ?? 0}%` }} />
       </div>
       <ResetTime at={window.resetAtMs} />
-      {window.readings && (
-        <QuotaBurndown
-          label={window.label}
-          recorded={window.readings}
-          capacity={100}
-          resetAt={window.resetAtMs}
-          periodHours={window.periodHours}
-        />
-      )}
     </div>
   );
 }
@@ -69,8 +59,10 @@ export type QuotaLedgerRowProps = QuotaCardProps & {
   poolLabel?: string;
   /** Windows recorded in the background, shown until the user fetches this account. */
   recordedWindows?: LedgerWindow[];
-  /** Freshness of the recorded windows, or why the last background read failed. */
+  /** Freshness of the readings, or why the last background read failed. */
   recordedNote?: ReactNode;
+  /** The readings are charted on the page, so the row leaves out its bars. */
+  charted?: boolean;
 };
 
 export function QuotaLedgerRow(props: QuotaLedgerRowProps) {
@@ -82,7 +74,11 @@ export function QuotaLedgerRow(props: QuotaLedgerRowProps) {
   const showFetched =
     fetchedWindows.length > 0 && (quota?.status === 'success' || recordedWindows.length === 0);
   const windows = showFetched ? fetchedWindows : recordedWindows;
-  const visibleWindows = entry.type === 'antigravity' ? windows : windows.slice(0, 3);
+  const visibleWindows = props.charted
+    ? []
+    : entry.type === 'antigravity'
+      ? windows
+      : windows.slice(0, 3);
   const grouped = entry.type === 'antigravity' && !props.poolLabel;
   const fullName = getQuotaDisplayName(entry.file);
   const name = showEmails ? fullName : maskQuotaEmail(fullName);
@@ -103,7 +99,7 @@ export function QuotaLedgerRow(props: QuotaLedgerRowProps) {
             )}
             <IconChevronDown size={13} className={expanded ? styles.chevronOpen : undefined} />
           </button>
-          {!showFetched && props.recordedNote && (
+          {(!showFetched || props.charted) && props.recordedNote && (
             <span className={styles.recordedNote}>{props.recordedNote}</span>
           )}
         </div>
@@ -117,9 +113,11 @@ export function QuotaLedgerRow(props: QuotaLedgerRowProps) {
                   ? 'quota_management.ledger_loading'
                   : quota?.status === 'error'
                     ? 'quota_management.ledger_error'
-                    : quota?.status === 'success'
-                      ? 'quota_management.ledger_no_windows'
-                      : 'quota_management.ledger_idle'
+                    : props.charted
+                      ? 'quota_management.ledger_charted'
+                      : quota?.status === 'success'
+                        ? 'quota_management.ledger_no_windows'
+                        : 'quota_management.ledger_idle'
               )}
             </span>
           )}

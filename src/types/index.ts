@@ -10,5 +10,6 @@ export * from './provider';
 export * from './authFile';
 export * from './oauth';
 export * from './quota';
+export * from './higgsfield';
 export * from './lamplighter';
 export * from './plugin';

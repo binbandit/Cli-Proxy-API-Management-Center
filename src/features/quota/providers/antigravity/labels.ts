@@ -5,6 +5,9 @@
  * 归一化后的文案匹配，匹配不到再回落到结构化的 `window` 字段。
  */
 
+import type { TFunction } from 'i18next';
+import type { AntigravityQuotaSubscription } from '@/types';
+
 const GROUP_LABEL_KEYS = new Map<string, string>([
   ['gemini models', 'group_gemini_models'],
   ['claude and gpt models', 'group_claude_gpt_models'],
@@ -87,6 +90,44 @@ export function resolveAntigravityBucketLabelKey(
   if (byLabel) return byLabel;
   if (!window) return null;
   return BUCKET_WINDOW_KEYS.get(normalizeText(window)) ?? null;
+}
+
+/** Lamplighter shortens the model group names returned by Antigravity; use the same ones. */
+export function antigravityPoolLabel(label: string): string {
+  switch (resolveAntigravityGroupLabelKey(label)) {
+    case 'group_gemini_models':
+      return 'Gemini';
+    case 'group_claude_gpt_models':
+      return 'Claude / GPT';
+    default:
+      return label.trim().replace(/\s+/g, ' ');
+  }
+}
+
+export function antigravityWindowLabel(
+  bucket: { label: string; window?: string },
+  t: TFunction
+): string {
+  const key = resolveAntigravityBucketLabelKey(bucket.label, bucket.window);
+  if (key === 'five_hour_limit') return t('quota_management.window_5h');
+  if (key === 'weekly_limit') return t('quota_management.window_7d');
+  return key ? t(`antigravity_quota.${key}`) : bucket.label;
+}
+
+export function antigravityPlanLabel(
+  subscription: AntigravityQuotaSubscription | null | undefined,
+  t: TFunction
+): string | null {
+  if (!subscription) return null;
+  if (subscription.plan === 'free') return t('antigravity_subscription.plan_free');
+  if (subscription.plan === 'pro') return t('antigravity_subscription.plan_pro');
+  if (subscription.plan === 'ultra') return t('antigravity_subscription.plan_ultra');
+  if (subscription.plan === 'ultra-lite') return t('antigravity_subscription.plan_ultra_lite');
+  return (
+    subscription.tierName ||
+    subscription.tierId ||
+    (subscription.plan === 'unknown' ? t('antigravity_subscription.plan_unknown') : null)
+  );
 }
 
 interface AntigravityBucketLike {

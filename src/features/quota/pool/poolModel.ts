@@ -1,9 +1,10 @@
 /**
  * Quota pools: every account of one quota group added up, weighted by plan, over time.
  *
- * Pure functions over Lamplighter readings. `now` is always passed in, so every case is
+ * Pure functions over recorded readings. `now` is always passed in, so every case is
  * directly testable. Values are pool percent: an account of weight w at r% remaining adds
- * w * r, so six equal accounts make a 600% pool.
+ * w * r, so six equal accounts make a 600% pool. A credit pool holds one account whose
+ * readings are absolute credits, which have no full mark and no known refill.
  */
 
 import type {
@@ -39,7 +40,11 @@ export interface Pool {
   sourceLabel: string;
   provider: string;
   kind: QuotaWindowKind;
+  /** Set when a group charts every window it reports, to tell its pools apart. */
+  windowLabel?: string;
   periodMs: number | null;
+  /** What readings count; percent of a window unless set. */
+  unit?: 'credits';
   accounts: PoolAccount[];
 }
 
@@ -78,16 +83,29 @@ function poolKind(windows: LamplighterWindow[]): QuotaWindowKind {
   return 'other';
 }
 
+/**
+ * Antigravity's 5-hour and weekly windows run out independently, so each gets a chart; the
+ * other providers chart the one window that matters most.
+ */
+const PROVIDERS_CHARTING_EVERY_WINDOW = new Set(['antigravity']);
+
+/** Tells the windows of one group apart: by length class, or by id when it has none. */
+const windowSlot = (window: LamplighterWindow) =>
+  window.kind === 'other' ? window.id : window.kind;
+
+/** The weekly budget first, then the 5-hour one, then any other window. */
+const slotRank = (slot: string) => (slot === '7d' ? 0 : slot === '5h' ? 1 : 2);
+
 export interface BuildPoolsInput {
-  status: LamplighterStatus;
-  history: LamplighterHistory | null;
-  recent: LamplighterHistory | null;
+  status: Pick<LamplighterStatus, 'accounts' | 'groupOrder'>;
+  history: Pick<LamplighterHistory, 'series'> | null;
+  recent: Pick<LamplighterHistory, 'series'> | null;
   /** Weight of an account in its pool, after hand-set overrides. */
   weightOf: (account: LamplighterAccount) => number;
 }
 
 export function buildPools({ status, history, recent, weightOf }: BuildPoolsInput): Pool[] {
-  const samplesFor = (source: LamplighterHistory | null, groupKey: string, windowId: string) =>
+  const samplesFor = (source: BuildPoolsInput['history'], groupKey: string, windowId: string) =>
     source?.series.find((series) => series.groupKey === groupKey && series.windowId === windowId)
       ?.samples ?? [];
 
@@ -106,41 +124,52 @@ export function buildPools({ status, history, recent, weightOf }: BuildPoolsInpu
 
   const pools: Pool[] = [];
   for (const [sourceLabel, { provider, entries }] of groups) {
-    const kind = poolKind(entries.flatMap(([, , windows]) => windows));
-    const accounts = entries.flatMap(([account, groupKey, windows]): PoolAccount[] => {
-      const window =
-        kind === 'other' ? windows[0] : windows.find((candidate) => candidate.kind === kind);
-      if (!window) return [];
-      return [
-        {
-          authIndex: account.authIndex,
-          title: account.title || sourceLabel,
-          email: account.email,
-          plan: account.plan,
-          weight: weightOf(account),
-          remaining: window.remaining,
-          resetAt: window.resetAt,
-          observedAt: window.observedAt,
-          error: account.error,
-          samples: samplesFor(history, groupKey, window.id),
-          recentSamples: samplesFor(recent, groupKey, window.id),
-        },
-      ];
-    });
-    if (accounts.length === 0) continue;
-    // Plan weights only compare accounts within a pool, so the smallest plan counts as 1: a
-    // pool of three equal plans holds 300%, whatever their absolute size.
-    const smallest = Math.min(...accounts.map((account) => account.weight));
-    if (smallest > 0) accounts.forEach((account) => (account.weight /= smallest));
-    accounts.sort((a, b) => a.title.localeCompare(b.title));
-    pools.push({
-      id: `${sourceLabel}:${kind}`,
-      sourceLabel,
-      provider,
-      kind,
-      periodMs: PERIOD_MS[kind],
-      accounts,
-    });
+    const allWindows = entries.flatMap(([, , windows]) => windows);
+    const everyWindow = PROVIDERS_CHARTING_EVERY_WINDOW.has(provider);
+    const slots = everyWindow
+      ? [...new Set(allWindows.map(windowSlot))].sort((a, b) => slotRank(a) - slotRank(b))
+      : [poolKind(allWindows)];
+    for (const slot of slots) {
+      const windowOf = (windows: LamplighterWindow[]) =>
+        !everyWindow && slot === 'other'
+          ? windows[0]
+          : windows.find((candidate) => windowSlot(candidate) === slot);
+      const accounts = entries.flatMap(([account, groupKey, windows]): PoolAccount[] => {
+        const window = windowOf(windows);
+        if (!window) return [];
+        return [
+          {
+            authIndex: account.authIndex,
+            title: account.title || sourceLabel,
+            email: account.email,
+            plan: account.plan,
+            weight: weightOf(account),
+            remaining: window.remaining,
+            resetAt: window.resetAt,
+            observedAt: window.observedAt,
+            error: account.error,
+            samples: samplesFor(history, groupKey, window.id),
+            recentSamples: samplesFor(recent, groupKey, window.id),
+          },
+        ];
+      });
+      const shown = windowOf(allWindows);
+      if (accounts.length === 0 || !shown) continue;
+      // Plan weights only compare accounts within a pool, so the smallest plan counts as 1: a
+      // pool of three equal plans holds 300%, whatever their absolute size.
+      const smallest = Math.min(...accounts.map((account) => account.weight));
+      if (smallest > 0) accounts.forEach((account) => (account.weight /= smallest));
+      accounts.sort((a, b) => a.title.localeCompare(b.title));
+      pools.push({
+        id: `${sourceLabel}:${slot}`,
+        sourceLabel,
+        provider,
+        kind: shown.kind,
+        windowLabel: everyWindow ? shown.label : undefined,
+        periodMs: PERIOD_MS[shown.kind],
+        accounts,
+      });
+    }
   }
 
   const rank = (label: string) => {
@@ -209,7 +238,12 @@ function mergeResets(marks: ResetMark[]): ResetMark[] {
 }
 
 /** Resets seen in the recorded history: a reading that rose by a meaningful amount. */
-export function recordedResets(pool: Pool, from: number, now: number): ResetMark[] {
+export function recordedResets(
+  pool: Pool,
+  from: number,
+  now: number,
+  minRise = RESET_MIN_RISE
+): ResetMark[] {
   const marks: ResetMark[] = [];
   for (const account of pool.accounts) {
     for (let index = 1; index < account.samples.length; index += 1) {
@@ -217,7 +251,7 @@ export function recordedResets(pool: Pool, from: number, now: number): ResetMark
       const sample = account.samples[index];
       if (sample.at < from || sample.at > now) continue;
       const rise = sample.remaining - previous.remaining;
-      if (rise >= RESET_MIN_RISE) marks.push({ at: sample.at, gain: account.weight * rise });
+      if (rise >= minRise) marks.push({ at: sample.at, gain: account.weight * rise });
     }
   }
   return mergeResets(marks);
@@ -349,42 +383,6 @@ export interface Projection {
   firstEmpty: { at: number; account: PoolAccount } | null;
   poolEmpty: number | null;
   nextReset: ResetMark | null;
-}
-
-/** The common interval between the last refill and the next, even for staggered accounts. */
-export function poolBurndown(pool: Pool, now: number, projection?: Projection) {
-  const period = pool.periodMs ?? DAY_MS;
-  const resets = pool.accounts
-    .map((account) => account.resetAt)
-    .filter((at): at is number => at !== null && at > now && at <= now + period);
-  const end = Math.min(...resets);
-  const start = Math.max(now, ...resets) - period;
-  const accounts = pool.accounts.map((account) => {
-    const samples =
-      account.recentSamples.length && (pool.kind === '5h' || !account.samples.length)
-        ? account.recentSamples
-        : account.samples;
-    return { ...account, samples: samples.filter((point) => point.at >= start && point.at <= now) };
-  });
-  // A missing account is unknown, not an empty balance.
-  const from = Math.max(...accounts.map((account) => account.samples[0]?.at ?? now));
-  const recorded =
-    from < now
-      ? recordedSeries({ ...pool, accounts }, from, now, Math.max(MINUTE_MS, (now - from) / 180))
-      : [{ at: now, value: poolRemaining(pool) }];
-
-  // Between refills demand is constant until the pool runs dry. At a refill,
-  // projectPool emits two values at the same instant. Use the one before the jump.
-  const projected: ChartPoint[] = [];
-  const beforeReset = projection?.points.find((point) => point.at === end);
-  if (projection && beforeReset) {
-    projected.push(recorded[recorded.length - 1]);
-    if (projection.poolEmpty !== null && projection.poolEmpty > now && projection.poolEmpty < end) {
-      projected.push({ at: projection.poolEmpty, value: 0 });
-    }
-    projected.push(beforeReset);
-  }
-  return { recorded, projected };
 }
 
 /**

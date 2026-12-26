@@ -1,14 +1,12 @@
-import { useMemo, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useMemo, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ResolvedTheme } from '@/types';
 import { getAuthFileIcon, getTypeLabel } from '@/features/authFiles/constants';
-import { DAY_MS, MINUTE_MS } from '@/utils/time/durations';
+import { DAY_MS, HOUR_MS, MINUTE_MS } from '@/utils/time/durations';
 import { TYPICAL_RATE_SPAN_MS, type FutureUsageId } from '../constants';
 import { PoolChart, type ChartResetMark } from './PoolChart';
-import { QuotaBurndown } from './QuotaBurndown';
 import {
   burnRates,
-  poolBurndown,
   poolCapacity,
   poolRemaining,
   projectPool,
@@ -18,7 +16,10 @@ import {
   type ChartPoint,
   type Pool,
 } from './poolModel';
+import { PlanBadges } from '../plans/PlanBadges';
+import type { PlanBadge } from '../plans/accountPlan';
 import {
+  formatCredits,
   formatDate,
   formatDuration,
   formatInstant,
@@ -37,6 +38,8 @@ export interface PoolViewSettings {
   viewStart: number;
   viewEnd: number;
   now: number;
+  /** The page shows its default range around now, not an earlier or later one. */
+  atToday: boolean;
 }
 
 interface PoolCardProps {
@@ -45,6 +48,9 @@ interface PoolCardProps {
   providerType: string;
   settings: PoolViewSettings;
   resolvedTheme: ResolvedTheme;
+  planBadges: readonly PlanBadge[];
+  /** Freshness of the readings, or why the last read failed. */
+  note?: ReactNode;
   /** Name shown for an account, such as its email or Lamplighter's short label. */
   accountName: (authIndex: string) => string;
   children?: ReactNode;
@@ -53,10 +59,15 @@ interface PoolCardProps {
 /** Projections run two weeks ahead, past the visible range, so stats look as far as resets do. */
 const HORIZON_MS = 14 * DAY_MS;
 
+/** View of a 5-hour window: most of the last day, and two refills ahead. */
+const CLOSE_UP_BACK_MS = 18 * HOUR_MS;
+const CLOSE_UP_AHEAD_MS = 10 * HOUR_MS;
+
 /** Groups each provider reports by default: their pools take the provider's own name. */
 const DEFAULT_GROUPS: Record<string, string> = {
   claude: 'claude',
   codex: 'chatgpt',
+  higgsfield: 'higgsfield',
   kimi: 'kimi',
   xai: 'grok',
 };
@@ -66,11 +77,11 @@ function chartStep(span: number) {
   return steps.find((step) => span / step <= 1600) ?? 2 * 60 * MINUTE_MS;
 }
 
-/** Smallest round axis top that clears the highest rate with some headroom. */
-function rateAxisTop(points: ChartPoint[]) {
+/** Smallest round axis top that clears the highest value with some headroom. */
+function axisTop(points: ChartPoint[]) {
   const peak = Math.max(0, ...points.map((point) => point.value)) * 1.1;
   const magnitude = 10 ** Math.floor(Math.log10(Math.max(peak, 0.5)));
-  return ([1, 2, 2.5, 5, 10].find((factor) => factor * magnitude >= peak) ?? 10) * magnitude;
+  return ([1, 1.5, 2, 2.5, 5, 10].find((factor) => factor * magnitude >= peak) ?? 10) * magnitude;
 }
 
 /** Pool value right after `at`: the higher of the readings that share the instant. */
@@ -90,20 +101,40 @@ export function PoolCard({
   providerType,
   settings,
   resolvedTheme,
+  planBadges,
+  note,
   accountName,
   children,
 }: PoolCardProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage;
-  const { metric, burnSpanMs, future, viewStart, viewEnd, now } = settings;
+  const { metric, burnSpanMs, future, now } = settings;
+  // Two weeks of a 5-hour window is dozens of refills on one line. Around now, look closer.
+  const isShortWindow = pool.kind === '5h';
+  const closeUp = isShortWindow && settings.atToday;
+  const viewStart = closeUp ? now - CLOSE_UP_BACK_MS : settings.viewStart;
+  const viewEnd = closeUp ? now + CLOSE_UP_AHEAD_MS : settings.viewEnd;
   const color = poolColor(pool.sourceLabel);
   const capacity = poolCapacity(pool);
   const remaining = poolRemaining(pool);
   const typeLabel = getTypeLabel(t, providerType);
-  const title =
-    DEFAULT_GROUPS[providerType] === pool.sourceLabel.toLowerCase()
-      ? typeLabel
-      : `${typeLabel} · ${pool.sourceLabel}`;
+  const isCredits = pool.unit === 'credits';
+  const title = [
+    typeLabel,
+    DEFAULT_GROUPS[providerType] === pool.sourceLabel.toLowerCase() ? null : pool.sourceLabel,
+    pool.windowLabel &&
+      (pool.kind === 'other' ? pool.windowLabel : t(`quota_management.window_${pool.kind}`)),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const formatAmount = useCallback(
+    (value: number) => (isCredits ? formatCredits(value, locale) : formatPoolPercent(value)),
+    [isCredits, locale]
+  );
+  const formatBurn = (value: number) =>
+    isCredits
+      ? t('quota_management.credits_rate', { value: formatCredits(value, locale) })
+      : formatRate(value);
 
   const model = useMemo(() => {
     const step = chartStep(viewEnd - viewStart);
@@ -122,8 +153,17 @@ export function PoolCard({
     });
     const recordFrom = Math.min(now, viewStart - step);
     const recorded = viewStart < now ? recordedSeries(pool, recordFrom, now, step) : [];
+    // Without a measured rate there is nothing to project; only the current value is known.
+    const rateKnown = future === 'idle' || shares.size > 0;
+    const projected = rateKnown ? projection.points : projection.points.slice(0, 1);
+    // A balance has no full mark, so its axis fits what the view shows.
+    const top = isCredits
+      ? axisTop([...recorded, ...projected].filter((point) => point.at >= recordFrom))
+      : capacity;
+    // Refunds of a few credits are not a refill.
+    const minRise = isCredits ? top * 0.02 : undefined;
     const resets: ChartResetMark[] = [
-      ...recordedResets(pool, recordFrom, now).map((mark) => ({
+      ...recordedResets(pool, recordFrom, now, minRise).map((mark) => ({
         ...mark,
         value: valueAfter(recorded, mark.at),
       })),
@@ -136,16 +176,13 @@ export function PoolCard({
       metric === 'drain' && viewStart < now
         ? recordedDrain(pool, recordFrom, now, step, burnSpanMs)
         : [];
-    const burndown =
-      providerType === 'antigravity'
-        ? poolBurndown(pool, now, shares.size || future === 'idle' ? projection : undefined)
-        : null;
-    return { burn, projection, recorded, resets, drain, burndown };
-  }, [pool, providerType, burnSpanMs, future, metric, now, viewStart, viewEnd]);
+    return { burn, projection, rateKnown, projected, recorded, resets, drain, top };
+  }, [pool, isCredits, capacity, burnSpanMs, future, metric, now, viewStart, viewEnd]);
 
   const horizonLabel = formatDate(now + HORIZON_MS, locale);
   const notBy = t('quota_management.stat_not_by', { date: horizonLabel });
-  const { burn, projection } = model;
+  const { burn, projection, rateKnown } = model;
+  const upcoming = pool.accounts.flatMap(({ resetAt }) => resetAt ?? []).filter((at) => at > now);
 
   const weightNotes = [
     ...new Set(
@@ -162,75 +199,87 @@ export function PoolCard({
 
   const stats = [
     {
-      label: t('quota_management.stat_pool_empty'),
+      label: t(
+        isCredits ? 'quota_management.stat_credits_empty' : 'quota_management.stat_pool_empty'
+      ),
       value:
         projection.poolEmpty === null
-          ? notBy
+          ? rateKnown
+            ? notBy
+            : '—'
           : projection.poolEmpty <= now
             ? t('quota_management.stat_now')
             : formatInstant(projection.poolEmpty, now, locale),
     },
+    ...(isCredits
+      ? []
+      : [
+          {
+            label: t('quota_management.stat_first_empty'),
+            value: projection.firstEmpty ? (
+              <>
+                <span className={styles.who}>
+                  {accountName(projection.firstEmpty.account.authIndex)}
+                </span>
+                {t('quota_management.stat_in', {
+                  duration: formatDuration(projection.firstEmpty.at - now),
+                })}
+              </>
+            ) : rateKnown ? (
+              notBy
+            ) : (
+              '—'
+            ),
+          },
+        ]),
     {
-      label: t('quota_management.stat_first_empty'),
-      value: projection.firstEmpty ? (
-        <>
-          <span className={styles.who}>{accountName(projection.firstEmpty.account.authIndex)}</span>
-          {t('quota_management.stat_in', {
-            duration: formatDuration(projection.firstEmpty.at - now),
-          })}
-        </>
-      ) : (
-        notBy
+      label: t(
+        isCredits ? 'quota_management.stat_next_refill' : 'quota_management.stat_next_reset'
       ),
-    },
-    {
-      label: t('quota_management.stat_next_reset'),
       value: projection.nextReset
         ? `+${formatPoolPercent(projection.nextReset.gain)} ${formatInstant(projection.nextReset.at, now, locale)}`
-        : t('quota_management.stat_no_reset'),
+        : upcoming.length > 0
+          ? formatInstant(Math.min(...upcoming), now, locale)
+          : t(
+              isCredits ? 'quota_management.stat_refill_unknown' : 'quota_management.stat_no_reset'
+            ),
     },
     {
       label: t('quota_management.stat_burn', {
         span: formatDuration(burnSpanMs).replace(' 0m', ''),
       }),
-      value: burn.pool === null ? '—' : formatRate(burn.pool),
+      value: burn.pool === null ? '—' : formatBurn(burn.pool),
     },
   ];
 
   const icon = getAuthFileIcon(providerType, resolvedTheme);
   const isDrain = metric === 'drain';
+  const projectedDrain = rateKnown ? projection.drain : [];
 
   return (
     <section className={styles.card} style={{ '--pool-color': color } as CSSProperties}>
       <header className={styles.header}>
         {icon && <img className={styles.icon} src={icon} alt="" />}
         <h2 className={styles.title}>{title}</h2>
-        <span className={styles.count}>
-          {t('quota_management.pool_accounts', { count: pool.accounts.length })}
-        </span>
+        <PlanBadges badges={planBadges} />
+        {!isCredits && (
+          <span className={styles.count}>
+            {t('quota_management.pool_accounts', { count: pool.accounts.length })}
+          </span>
+        )}
+        {note && <span className={styles.note}>{note}</span>}
       </header>
 
       <div className={styles.summary}>
         <div className={styles.headline}>
-          <strong>{formatPoolPercent(remaining)}</strong>
-          <span>{t('quota_management.pool_of', { capacity: formatPoolPercent(capacity) })}</span>
-          {providerType === 'antigravity' && capacity > 0 && (
-            <svg className={styles.ring} viewBox="0 0 38 38" aria-hidden="true">
-              <circle cx="19" cy="19" r="16" stroke="var(--border-color)" />
-              {remaining > 0 && (
-                <circle
-                  cx="19"
-                  cy="19"
-                  r="16"
-                  pathLength={100}
-                  stroke={color}
-                  strokeLinecap="round"
-                  strokeDasharray={100}
-                  strokeDashoffset={100 * (1 - remaining / capacity)}
-                />
-              )}
-            </svg>
-          )}
+          <strong>
+            {isCredits ? formatCredits(remaining, locale, 2) : formatAmount(remaining)}
+          </strong>
+          <span>
+            {isCredits
+              ? t('quota_management.credits_left')
+              : t('quota_management.pool_of', { capacity: formatAmount(capacity) })}
+          </span>
           {weightNotes.length > 0 && (
             <span className={styles.weights}>{weightNotes.join(' · ')}</span>
           )}
@@ -245,36 +294,43 @@ export function PoolCard({
         </dl>
       </div>
 
-      {model.burndown && (
-        <QuotaBurndown {...model.burndown} label={title} capacity={capacity} period={pool.kind} />
-      )}
-
       <PoolChart
         color={color}
-        max={isDrain ? rateAxisTop([...model.drain, ...projection.drain]) : capacity}
+        max={isDrain ? axisTop([...model.drain, ...projectedDrain]) : model.top}
         viewStart={viewStart}
         viewEnd={viewEnd}
         now={now}
         recorded={isDrain ? model.drain : model.recorded}
-        projected={isDrain ? projection.drain : projection.points}
-        resets={isDrain ? [] : model.resets}
+        projected={isDrain ? projectedDrain : model.projected}
+        // Over two weeks, 5-hour refills come too often to label.
+        resets={isDrain || (isShortWindow && !closeUp) ? [] : model.resets}
         emptyAt={isDrain ? null : projection.poolEmpty}
-        formatValue={isDrain ? formatRate : formatPoolPercent}
+        formatValue={isDrain ? formatBurn : formatAmount}
         describeValue={(value) =>
           isDrain
-            ? t('quota_management.chart_used', { value: formatRate(value) })
-            : t('quota_management.chart_left', { value: formatPoolPercent(value) })
+            ? t('quota_management.chart_used', { value: formatBurn(value) })
+            : t('quota_management.chart_left', { value: formatAmount(value) })
         }
-        ariaLabel={t('quota_management.chart_aria', {
-          pool: title,
-          remaining: formatPoolPercent(remaining),
-          capacity: formatPoolPercent(capacity),
-        })}
+        ariaLabel={
+          isCredits
+            ? t('quota_management.credits_aria', { remaining: formatCredits(remaining, locale, 2) })
+            : t('quota_management.chart_aria', {
+                pool: title,
+                remaining: formatAmount(remaining),
+                capacity: formatAmount(capacity),
+              })
+        }
       />
 
       <footer className={styles.legend}>
         <span className={styles.legendTitle}>
-          {t(isDrain ? 'quota_management.legend_drain' : 'quota_management.legend_pool')}
+          {t(
+            isDrain
+              ? 'quota_management.legend_drain'
+              : isCredits
+                ? 'quota_management.legend_credits'
+                : 'quota_management.legend_pool'
+          )}
         </span>
         <span className={styles.legendItem}>
           <i className={styles.swatchSolid} aria-hidden="true" />

@@ -12,7 +12,8 @@ export const QUOTA_TAB_ORDER = [
 ] as const satisfies readonly QuotaProviderType[];
 
 export type QuotaPageProvider = (typeof QUOTA_TAB_ORDER)[number];
-export type QuotaTabId = 'all' | QuotaPageProvider;
+/** Higgsfield has a balance but no credential on the proxy, so it is not a quota provider. */
+export type QuotaTabId = 'all' | QuotaPageProvider | 'higgsfield';
 
 /** Match useRevealGroup's total card entrance budget. */
 export const CARD_ENTRANCE_BUDGET_MS = 360;

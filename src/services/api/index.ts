@@ -13,6 +13,7 @@ export * from './version';
 export * from './models';
 export * from './metaQuota';
 export * from './plugins';
+export * from './higgsfield';
 export * from './lamplighter';
 export * from './transformers';
 export * from './vertex';

@@ -10,6 +10,10 @@ export const formatPoolPercent = (value: number): string => `${Math.round(value)
 export const formatRate = (value: number): string =>
   `${value === 0 ? 0 : value < 10 ? value.toFixed(1) : Math.round(value)}%/h`;
 
+/** Whole credits, with decimals only where a small balance needs them. */
+export const formatCredits = (value: number, locale?: string, digits = value < 10 ? 1 : 0) =>
+  new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value);
+
 const formatter = (locale: string | undefined, options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat(locale, options);
 
@@ -30,6 +34,12 @@ export const formatDate = (at: number, locale?: string): string =>
 /** Axis day label, such as "Fri 23": weekday first in every language. */
 export const formatAxisDay = (at: number, locale?: string): string =>
   `${formatter(locale, { weekday: 'short' }).format(at)} ${formatter(locale, { day: 'numeric' }).format(at)}`;
+
+/** Axis hour label, such as "6 PM"; midnight names the day it starts. */
+export const formatAxisHour = (at: number, locale?: string): string =>
+  at === startOfLocalDay(at)
+    ? formatAxisDay(at, locale)
+    : formatter(locale, { hour: 'numeric' }).format(at);
 
 /** Compact duration: "32m", "15h 49m", "2d 18h". */
 export function formatDuration(ms: number): string {
@@ -59,6 +69,18 @@ export function localMidnights(from: number, to: number): number[] {
   return out;
 }
 
+/** Local times strictly between `from` and `to` on every `step`-th hour of the day. */
+export function localHours(from: number, to: number, step: number): number[] {
+  const out: number[] = [];
+  const day = new Date(from);
+  for (let hour = 0; ; hour += step) {
+    // Counting from midnight keeps the hours even when DST skips or repeats one.
+    const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour).getTime();
+    if (at >= to) return out;
+    if (at > from && at !== out[out.length - 1]) out.push(at);
+  }
+}
+
 const POOL_COLORS: Record<string, string> = {
   claude: '#e5835f',
   chatgpt: '#7ea3f7',
@@ -67,6 +89,7 @@ const POOL_COLORS: Record<string, string> = {
   kimi: '#e3b341',
   grok: '#a1a1aa',
   fable: '#ef7fb9',
+  higgsfield: '#8fbf3f',
 };
 
 const FALLBACK_COLORS = ['#7ea3f7', '#e5835f', '#3fb5d4', '#c08af7', '#e3b341', '#ef7fb9'];

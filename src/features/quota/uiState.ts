@@ -20,7 +20,7 @@ export type QuotaUiState = {
 
 const QUOTA_UI_STATE_KEY = 'quotaPage.uiState';
 
-const QUOTA_TAB_ID_SET = new Set<string>(['all', ...QUOTA_TAB_ORDER]);
+const QUOTA_TAB_ID_SET = new Set<string>(['all', ...QUOTA_TAB_ORDER, 'higgsfield']);
 
 export const isQuotaTabId = (value: unknown): value is QuotaTabId =>
   typeof value === 'string' && QUOTA_TAB_ID_SET.has(value);

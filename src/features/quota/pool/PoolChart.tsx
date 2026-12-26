@@ -8,9 +8,15 @@ import {
   type PointerEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DAY_MS } from '@/utils/time/durations';
+import { DAY_MS, HOUR_MS } from '@/utils/time/durations';
 import type { ChartPoint } from './poolModel';
-import { formatAxisDay, formatInstant, localMidnights } from './poolFormat';
+import {
+  formatAxisDay,
+  formatAxisHour,
+  formatInstant,
+  localHours,
+  localMidnights,
+} from './poolFormat';
 import styles from './PoolChart.module.scss';
 
 export interface ChartResetMark {
@@ -41,6 +47,8 @@ export interface PoolChartProps {
 const HEIGHT = 330;
 const PAD = { top: 40, right: 18, bottom: 34, left: 58 };
 const LABEL_GAP = 42;
+/** Views up to this long mark hours instead of days. */
+const HOUR_AXIS_MAX_MS = 2 * DAY_MS;
 /** Hover readouts land on quarter hours, which read better than arbitrary minutes. */
 const HOVER_SNAP_MS = 15 * 60_000;
 
@@ -130,23 +138,28 @@ export function PoolChart(props: PoolChartProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recorded, projected, viewStart, viewEnd, width, top]);
 
-  const days = useMemo(() => {
+  const axis = useMemo(() => {
+    if (span <= HOUR_AXIS_MAX_MS) {
+      const hourWidth = (HOUR_MS / span) * plotWidth;
+      const step = [1, 2, 3, 6, 12].find((hours) => hours * hourWidth >= 52) ?? 24;
+      const hours = localHours(viewStart, viewEnd, step);
+      return {
+        lines: hours,
+        labels: hours.map((at) => ({ at, text: formatAxisHour(at, locale) })),
+      };
+    }
     const midnights = localMidnights(viewStart, viewEnd);
     const bounds = [viewStart, ...midnights, viewEnd];
-    const labels = bounds.slice(0, -1).map((start, index) => ({
-      at: start,
-      center: (Math.max(start, viewStart) + Math.min(bounds[index + 1], viewEnd)) / 2,
-      width:
-        ((Math.min(bounds[index + 1], viewEnd) - Math.max(start, viewStart)) / span) * plotWidth,
-    }));
     // Thin labels to every Nth day so each keeps about 52px; drop clipped partial days.
     const dayWidth = (DAY_MS / span) * plotWidth;
     const every = Math.max(1, Math.ceil(52 / dayWidth));
-    return {
-      midnights,
-      labels: labels.filter((label, index) => label.width >= 0.6 * dayWidth && index % every === 0),
-    };
-  }, [viewStart, viewEnd, span, plotWidth]);
+    const labels = bounds.slice(0, -1).flatMap((start, index) => {
+      const end = bounds[index + 1];
+      if (end - start < 0.6 * DAY_MS || index % every !== 0) return [];
+      return [{ at: (start + end) / 2, text: formatAxisDay(start, locale) }];
+    });
+    return { lines: midnights, labels };
+  }, [viewStart, viewEnd, span, plotWidth, locale]);
 
   const nowValue = stepValue(recorded, now) ?? projected[0]?.value ?? null;
   const nowVisible = now >= viewStart && now <= viewEnd;
@@ -168,11 +181,11 @@ export function PoolChart(props: PoolChartProps) {
         .map((lift) => Math.max(ceiling, y(mark.value) - 9 - lift))
         .find((labelY) => !clashes(labelX, labelY));
       if (spot === undefined) continue;
-      placed.push({ x: labelX, y: spot, text: `+${Math.round(mark.gain)}%` });
+      placed.push({ x: labelX, y: spot, text: `+${props.formatValue(mark.gain)}` });
     }
     return placed;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.resets, viewStart, viewEnd, width, top]);
+  }, [props.resets, props.formatValue, viewStart, viewEnd, width, top]);
 
   const hover = useMemo(() => {
     if (hoverAt === null) return null;
@@ -237,18 +250,18 @@ export function PoolChart(props: PoolChartProps) {
             </text>
           </g>
         ))}
-        {days.midnights.map((at) => (
+        {axis.lines.map((at) => (
           <line key={at} className={styles.grid} x1={x(at)} x2={x(at)} y1={PAD.top} y2={baseline} />
         ))}
-        {days.labels.map((label) => (
+        {axis.labels.map((label) => (
           <text
             key={label.at}
             className={styles.axis}
-            x={x(label.center)}
+            x={x(label.at)}
             y={HEIGHT - 10}
             textAnchor="middle"
           >
-            {formatAxisDay(Math.max(label.at, viewStart), locale)}
+            {label.text}
           </text>
         ))}
 
