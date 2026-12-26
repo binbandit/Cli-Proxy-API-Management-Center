@@ -69,6 +69,8 @@
     "remember_password_label": "Запомнить пароль",
     "management_key_label": "Ключ управления:",
     "management_key_placeholder": "Введите ключ управления",
+    "show_key": "Показать ключ",
+    "hide_key": "Скрыть ключ",
     "submit_button": "Войти",
     "submitting": "Подключение...",
     "error_backend_detail": "Ответ сервера",

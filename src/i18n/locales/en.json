@@ -69,6 +69,8 @@
     "remember_password_label": "Remember password",
     "management_key_label": "Management Key:",
     "management_key_placeholder": "Enter the management key",
+    "show_key": "Show key",
+    "hide_key": "Hide key",
     "submit_button": "Login",
     "submitting": "Connecting...",
     "error_backend_detail": "Backend response",

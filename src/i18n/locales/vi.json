@@ -69,6 +69,8 @@
     "remember_password_label": "Ghi nhớ mật khẩu",
     "management_key_label": "Key quản lý:",
     "management_key_placeholder": "Nhập key quản lý",
+    "show_key": "Hiện key",
+    "hide_key": "Ẩn key",
     "submit_button": "Đăng nhập",
     "submitting": "Đang kết nối...",
     "error_backend_detail": "Phản hồi từ backend",
