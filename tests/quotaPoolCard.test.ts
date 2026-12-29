@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import i18n from '@/i18n';
 import { PoolCard } from '@/features/quota/pool/PoolCard';
+import { poolColor } from '@/features/quota/pool/poolFormat';
 import type { Pool } from '@/features/quota/pool/poolModel';
 import { DAY_MS, HOUR_MS } from '@/utils/time/durations';
 
@@ -39,13 +40,13 @@ const fiveHourPool: Pool = {
   ],
 };
 
-const render = async (atToday: boolean) => {
+const render = async (atToday: boolean, pool = fiveHourPool) => {
   await i18n.changeLanguage('en');
   const viewStart = Date.UTC(2026, 11, atToday ? 23 : 9);
   return renderToStaticMarkup(
     createElement(PoolCard, {
-      pool: fiveHourPool,
-      providerType: 'antigravity',
+      pool,
+      providerType: pool.provider,
       settings: {
         metric: 'remaining',
         burnSpanMs: 3 * HOUR_MS,
@@ -75,5 +76,21 @@ describe('5-hour pool charts', () => {
     const markup = await render(false);
     expect(markup).toContain('>Fri 18<');
     expect(markup).not.toMatch(/>\+\d+%</);
+  });
+});
+
+// Lamplighter 0.7.5 renamed the group from "ChatGPT" to "GPT"; both versions are in use.
+describe.each(['GPT', 'ChatGPT'])('Codex pool reported as %s', (sourceLabel) => {
+  const codexPool: Pool = { ...fiveHourPool, sourceLabel, provider: 'codex' };
+
+  test('is blue, apart from the orange of Claude', async () => {
+    expect(poolColor(sourceLabel)).toBe('#7ea3f7');
+    expect(poolColor('Claude')).toBe('#e5835f');
+    expect(await render(true, codexPool)).toContain('--pool-color:#7ea3f7');
+  });
+
+  test('is titled by its provider alone', async () => {
+    const markup = await render(true, { ...codexPool, windowLabel: undefined });
+    expect(markup.match(/<h2[^>]*>([^<]*)/)?.[1]).toBe('Codex');
   });
 });
