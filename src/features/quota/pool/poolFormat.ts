@@ -83,6 +83,8 @@ export function localHours(from: number, to: number, step: number): number[] {
 
 const POOL_COLORS: Record<string, string> = {
   claude: '#e5835f',
+  // Codex accounts: Lamplighter 0.7.5 renamed their group from "ChatGPT" to "GPT".
+  gpt: '#7ea3f7',
   chatgpt: '#7ea3f7',
   gemini: '#e3b341',
   'claude / gpt': '#e3b341',

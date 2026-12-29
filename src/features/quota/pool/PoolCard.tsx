@@ -64,12 +64,13 @@ const CLOSE_UP_BACK_MS = 18 * HOUR_MS;
 const CLOSE_UP_AHEAD_MS = 10 * HOUR_MS;
 
 /** Groups each provider reports by default: their pools take the provider's own name. */
-const DEFAULT_GROUPS: Record<string, string> = {
-  claude: 'claude',
-  codex: 'chatgpt',
-  higgsfield: 'higgsfield',
-  kimi: 'kimi',
-  xai: 'grok',
+const DEFAULT_GROUPS: Record<string, readonly string[]> = {
+  claude: ['claude'],
+  // Lamplighter before 0.7.5 says "ChatGPT".
+  codex: ['gpt', 'chatgpt'],
+  higgsfield: ['higgsfield'],
+  kimi: ['kimi'],
+  xai: ['grok'],
 };
 
 function chartStep(span: number) {
@@ -121,7 +122,9 @@ export function PoolCard({
   const isCredits = pool.unit === 'credits';
   const title = [
     typeLabel,
-    DEFAULT_GROUPS[providerType] === pool.sourceLabel.toLowerCase() ? null : pool.sourceLabel,
+    DEFAULT_GROUPS[providerType]?.includes(pool.sourceLabel.toLowerCase())
+      ? null
+      : pool.sourceLabel,
     pool.windowLabel &&
       (pool.kind === 'other' ? pool.windowLabel : t(`quota_management.window_${pool.kind}`)),
   ]
