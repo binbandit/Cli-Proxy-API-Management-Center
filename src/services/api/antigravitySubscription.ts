@@ -46,7 +46,7 @@ const normalizeTier = (value: unknown): SubscriptionTier | null => {
   };
 };
 
-const resolvePlan = (tierId: string | null): AntigravitySubscriptionPlan => {
+export const antigravityPlanOf = (tierId: string | null): AntigravitySubscriptionPlan => {
   if (!tierId) return 'unknown';
   return PLAN_BY_TIER_ID.get(tierId) ?? 'unknown';
 };
@@ -63,7 +63,7 @@ export const parseAntigravitySubscriptionSummary = (
   if (!effectiveTier?.id && !effectiveTier?.name) return null;
 
   return {
-    plan: resolvePlan(effectiveTier.id),
+    plan: antigravityPlanOf(effectiveTier.id),
     tierId: effectiveTier.id,
     tierName: effectiveTier.name,
   };

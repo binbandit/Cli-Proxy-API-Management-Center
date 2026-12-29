@@ -1,10 +1,9 @@
 /**
- * Quota page: one chart per quota pool, built from the Lamplighter plugin's readings, and
- * one for the Higgsfield balance the proxy records.
+ * Quota page: one chart per quota pool, built from the Lamplighter plugin's readings, plus the
+ * Antigravity quota and the Higgsfield balance the proxy records itself.
  *
- * The page polls stored readings. Credentials Lamplighter does not record keep a manual quota
- * row; what the user reads there for Antigravity is charted too. Banked resets are read
- * separately for Claude and Codex.
+ * The page polls stored readings. Credentials nobody records keep a manual quota row. Banked
+ * resets are read separately for Claude and Codex.
  *
  * Kept from the previous page: the cacheGeneration session guard with request-id dedupe,
  * pruning quota caches when credentials disappear, and the single header-refresh slot.
@@ -13,7 +12,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { authFilesApi, lamplighterReadiness } from '@/services/api';
+import {
+  antigravityUsageApi,
+  authFilesApi,
+  higgsfieldApi,
+  lamplighterReadiness,
+} from '@/services/api';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { IconChevronLeft, IconChevronRight } from '@/components/ui/icons';
@@ -25,7 +29,6 @@ import { useNow } from '@/hooks/useNow';
 import { useRevealGroup } from '@/hooks/motion';
 import { useAuthStore, useNotificationStore, useQuotaStore, useThemeStore } from '@/stores';
 import type {
-  AntigravityQuotaState,
   ApiError,
   AuthFileItem,
   LamplighterAccount,
@@ -61,13 +64,13 @@ import { QUOTA_ADAPTERS, getQuotaSetter, type QuotaCardState } from './providers
 import type { QuotaProviderType } from './providers/types';
 import { useQuotaActions } from './hooks/useQuotaActions';
 import { useQuotaBatchLoader } from './hooks/useQuotaBatchLoader';
+import { useRecordedUsage } from './hooks/useRecordedUsage';
 import { readQuotaUiState, writeQuotaUiState } from './uiState';
 import { buildPools, type Pool } from './pool/poolModel';
 import { PoolCard } from './pool/PoolCard';
 import { formatDate, formatDuration, shiftDays, startOfLocalDay } from './pool/poolFormat';
 import { useLamplighter } from './pool/useLamplighter';
 import { higgsfieldPool } from './higgsfield/creditPool';
-import { useHiggsfield } from './higgsfield/useHiggsfield';
 import { accountPlanBadge, uniquePlanBadges } from './plans/accountPlan';
 import { antigravityReadings } from './providers/antigravity/readings';
 import { ResetsPanel } from './resets/ResetsPanel';
@@ -158,7 +161,7 @@ export function QuotaPage() {
     };
   }, [loadFiles]);
 
-  /* ---------- Lamplighter readings ---------- */
+  /* ---------- Recorded readings ---------- */
 
   const now = useNow();
   const viewStart = shiftDays(startOfLocalDay(shiftDays(now, -VIEW_LEAD_DAYS)), weekOffset * 7);
@@ -168,9 +171,9 @@ export function QuotaPage() {
     historyRangeFor(Math.max(now - viewStart, TYPICAL_RATE_SPAN_MS)),
     !disableControls
   );
-  const higgsfield = useHiggsfield(!disableControls);
+  const higgsfield = useRecordedUsage(higgsfieldApi, !disableControls);
   // An older proxy does not record credits, so a remembered tab may have nothing to show.
-  const hasHiggsfield = higgsfield.credits !== null;
+  const hasHiggsfield = higgsfield.usage !== null;
   const tab =
     chosenTab === 'higgsfield' && !hasHiggsfield && !higgsfield.loading ? 'all' : chosenTab;
 
@@ -214,6 +217,8 @@ export function QuotaPage() {
   );
 
   const entries = useMemo(() => classifyQuotaFiles(files), [files]);
+  const hasAntigravity = entries.some((entry) => entry.type === 'antigravity');
+  const antigravity = useRecordedUsage(antigravityUsageApi, !disableControls && hasAntigravity);
 
   const refreshEverything = useCallback(() => {
     void loadFiles();
@@ -284,11 +289,7 @@ export function QuotaPage() {
   /* ---------- Pools ---------- */
 
   const ready = feed.phase === 'ready' ? feed : null;
-  const trackedAccounts = useMemo(
-    () => new Map((ready?.status.accounts ?? []).map((account) => [account.authIndex, account])),
-    [ready]
-  );
-  const recordedAccounts = useMemo(
+  const lamplighterAccounts = useMemo(
     () =>
       (ready?.status.accounts ?? []).filter(
         (account) =>
@@ -299,41 +300,42 @@ export function QuotaPage() {
       ),
     [ready, entryByIndex]
   );
-  const recordedIndexes = useMemo(
-    () => new Set(recordedAccounts.map((account) => account.authIndex)),
-    [recordedAccounts]
+  // Lamplighter reads more often, so the proxy's recording only stands in for a missing one.
+  const antigravityRecordings = useMemo(() => {
+    const covered = new Set(lamplighterAccounts.map((account) => account.authIndex));
+    return (antigravity.usage ?? []).flatMap((account) => {
+      const entry = entryByIndex.get(account.authIndex);
+      if (entry?.type !== 'antigravity' || covered.has(account.authIndex)) return [];
+      return antigravityReadings(account, entry.file, t) ?? [];
+    });
+  }, [antigravity.usage, entryByIndex, lamplighterAccounts, t]);
+  const recordedAccounts = useMemo(
+    () =>
+      new Map(
+        [...lamplighterAccounts, ...antigravityRecordings.map(({ account }) => account)].map(
+          (account) => [account.authIndex, account]
+        )
+      ),
+    [antigravityRecordings, lamplighterAccounts]
   );
   const pools = useMemo(() => {
-    const manual = [...entryByIndex].flatMap(([authIndex, { file, type }]) => {
-      if (type !== 'antigravity' || recordedIndexes.has(authIndex)) return [];
-      const quota: AntigravityQuotaState | undefined = antigravityQuota[getQuotaCacheKey(file)];
-      return antigravityReadings(authIndex, getQuotaDisplayName(file), quota, t) ?? [];
-    });
-    const manualSeries = manual.flatMap(({ series }) => series);
-    const credits = higgsfieldPool(higgsfield.credits);
+    const antigravitySeries = antigravityRecordings.flatMap(({ series }) => series);
+    const credits = higgsfieldPool(higgsfield.usage);
     return [
       ...buildPools({
         status: {
-          accounts: [...recordedAccounts, ...manual.map(({ account }) => account)],
+          accounts: [...recordedAccounts.values()],
           groupOrder: ready?.status.groupOrder ?? [],
         },
-        history: { series: [...(ready?.history?.series ?? []), ...manualSeries] },
-        recent: { series: [...(ready?.recent?.series ?? []), ...manualSeries] },
+        history: { series: [...(ready?.history?.series ?? []), ...antigravitySeries] },
+        recent: { series: [...(ready?.recent?.series ?? []), ...antigravitySeries] },
         weightOf: (account) =>
           ready?.status.accountWeights[entryByIndex.get(account.authIndex)?.file.name ?? ''] ??
           account.defaultWeight,
       }),
       ...(credits ? [credits] : []),
     ];
-  }, [
-    ready,
-    recordedAccounts,
-    recordedIndexes,
-    entryByIndex,
-    antigravityQuota,
-    higgsfield.credits,
-    t,
-  ]);
+  }, [ready, recordedAccounts, antigravityRecordings, entryByIndex, higgsfield.usage]);
   const visiblePools = pools.filter(
     (pool) => tab === 'all' || normalizeProviderId(pool.provider) === tab
   );
@@ -342,8 +344,8 @@ export function QuotaPage() {
     () =>
       feed.phase === 'loading'
         ? []
-        : tabEntries.filter((entry) => !recordedIndexes.has(authIndexOf(entry.file) ?? '')),
-    [feed.phase, tabEntries, recordedIndexes]
+        : tabEntries.filter((entry) => !recordedAccounts.has(authIndexOf(entry.file) ?? '')),
+    [feed.phase, tabEntries, recordedAccounts]
   );
 
   /* ---------- Rows ---------- */
@@ -386,7 +388,6 @@ export function QuotaPage() {
       poolLabel?: string;
       windows?: LedgerWindow[];
       note: ReactNode;
-      charted?: boolean;
     }
   ) => (
     <QuotaLedgerRow
@@ -402,9 +403,9 @@ export function QuotaPage() {
       poolLabel={extra?.poolLabel}
       recordedWindows={extra?.windows}
       recordedNote={extra?.note}
-      charted={extra?.charted}
       onRefresh={() => {
         void refreshQuota(entry.file, QUOTA_ADAPTERS[entry.type]);
+        if (entry.type === 'antigravity') void antigravity.readNow();
         const target = resetTargetOf(entry);
         if (target) loadAccountResets([target], RESET_REFRESH_MIN_AGE_MS);
       }}
@@ -412,13 +413,11 @@ export function QuotaPage() {
     />
   );
 
-  /** An account read by hand: once charted, its row keeps the actions and says how fresh it is. */
-  const manualRow = (entry: QuotaFileEntry) => {
+  /** An account without a chart: when the proxy tried to read it and failed, say why. */
+  const untrackedRow = (entry: QuotaFileEntry) => {
     const authIndex = authIndexOf(entry.file);
-    const charted = pools
-      .flatMap((pool) => pool.accounts)
-      .find((account) => account.authIndex === authIndex);
-    return charted && { note: readNote(charted), charted: true };
+    const account = antigravity.usage?.find((candidate) => candidate.authIndex === authIndex);
+    return renderRow(entry, { note: readNote(account) });
   };
 
   /* ---------- Header action ---------- */
@@ -427,8 +426,15 @@ export function QuotaPage() {
 
   const readiness = ready ? lamplighterReadiness(ready.status) : null;
 
-  const handleSync = () => {
+  const readRecordedUsage = () => {
+    if (hasAntigravity) void antigravity.readNow();
     if (hasHiggsfield) void higgsfield.readNow();
+  };
+
+  const readingUsage = antigravity.reading || higgsfield.reading;
+
+  const handleSync = () => {
+    readRecordedUsage();
     syncNow().catch((err: unknown) =>
       showNotification(
         t('quota_management.sync_failed', {
@@ -456,7 +462,7 @@ export function QuotaPage() {
   };
 
   const accountName = (authIndex: string) => {
-    const account = trackedAccounts.get(authIndex);
+    const account = recordedAccounts.get(authIndex);
     if (!account) return authIndex;
     return showEmails && account.email ? account.email : account.title;
   };
@@ -470,18 +476,17 @@ export function QuotaPage() {
     if (!isFirstOfGroup) return null;
     const rows = pool.accounts.flatMap((account) => {
       const entry = entryByIndex.get(account.authIndex);
-      // Accounts Lamplighter does not record have their row below the charts.
-      if (!entry || !recordedIndexes.has(account.authIndex)) return [];
+      if (!entry) return [];
       return renderRow(entry, {
         poolLabel: pool.sourceLabel,
-        windows: recordedWindows(trackedAccounts.get(account.authIndex), pool.sourceLabel),
+        windows: recordedWindows(recordedAccounts.get(account.authIndex), pool.sourceLabel),
         note: readNote(account),
       });
     });
     return rows.length > 0 ? rows : null;
   };
 
-  const loading = filesLoading || feed.phase === 'loading';
+  const loading = filesLoading || feed.phase === 'loading' || antigravity.loading;
   const showsHiggsfield = hasHiggsfield && (tab === 'all' || tab === 'higgsfield');
   const isEmpty = !loading && tabEntries.length === 0 && !showsHiggsfield;
   const emptyPrefix =
@@ -492,8 +497,8 @@ export function QuotaPage() {
       <QuotaHeader
         totalCount={entries.length}
         detail={
-          ready
-            ? t('quota_management.meta_tracked', { count: recordedIndexes.size })
+          ready || recordedAccounts.size > 0
+            ? t('quota_management.meta_tracked', { count: recordedAccounts.size })
             : loadedCount > 0
               ? t('quota_management.meta_loaded', { count: loadedCount })
               : undefined
@@ -508,18 +513,17 @@ export function QuotaPage() {
                   ? 'quota_management.sync_now_hint'
                   : 'quota_management.sync_unavailable'
               ),
-              busy: syncing,
+              busy: syncing || readingUsage,
               disabled: disableControls || readiness !== 'ready',
               onAction: handleSync,
             }
           : {
               actionLabel: t('quota_management.refresh_all_credentials'),
-              busy: batchLoading,
-              disabled:
-                disableControls || loading || (untrackedEntries.length === 0 && !showsHiggsfield),
+              busy: batchLoading || readingUsage,
+              disabled: disableControls || loading || isEmpty,
               onAction: () => {
                 void loadQuota(untrackedEntries);
-                if (showsHiggsfield) void higgsfield.readNow();
+                readRecordedUsage();
               },
             })}
       />
@@ -656,7 +660,7 @@ export function QuotaPage() {
             {t('quota_management.lamplighter_stale', { message: ready.pollError })}
           </div>
         )}
-        {feed.phase === 'missing' && !isEmpty && (
+        {feed.phase === 'missing' && untrackedEntries.length > 0 && (
           <div className={styles.notice}>
             <div>
               <h2>{t('quota_management.lamplighter_missing_title')}</h2>
@@ -720,15 +724,15 @@ export function QuotaPage() {
               </div>
             )}
 
-            {showsHiggsfield && higgsfield.credits?.readings.length === 0 && (
+            {showsHiggsfield && higgsfield.usage?.readings.length === 0 && (
               <div className={styles.notice}>
                 <div>
                   <h2>{getTypeLabel(t, 'higgsfield')}</h2>
                   <p>
-                    {higgsfield.credits.installed
-                      ? higgsfield.credits.error
+                    {higgsfield.usage.installed
+                      ? higgsfield.usage.error
                         ? t('quota_management.higgsfield_failed', {
-                            error: higgsfield.credits.error,
+                            error: higgsfield.usage.error,
                           })
                         : t('quota_management.higgsfield_waiting')
                       : t('quota_management.higgsfield_missing')}
@@ -747,7 +751,7 @@ export function QuotaPage() {
                         count={untrackedEntries.filter((item) => item.type === entry.type).length}
                       />
                     )}
-                    {renderRow(entry, manualRow(entry))}
+                    {untrackedRow(entry)}
                   </div>
                 ))}
               </div>

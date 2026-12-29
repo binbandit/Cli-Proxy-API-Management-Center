@@ -1,16 +1,22 @@
 /**
- * Manual Antigravity reads in Lamplighter's shape, so an account Lamplighter does not record
- * gets the same charts, from the readings of this session only.
+ * The proxy's Antigravity recording in Lamplighter's shape, so an account Lamplighter does not
+ * record gets the same charts and rows.
  */
 
 import type { TFunction } from 'i18next';
 import type {
-  AntigravityQuotaState,
+  AntigravityUsageAccount,
+  AuthFileItem,
   LamplighterAccount,
+  LamplighterGroup,
   LamplighterSeries,
   QuotaWindowKind,
 } from '@/types';
+import { antigravityPlanOf } from '@/services/api/antigravitySubscription';
+import { getQuotaDisplayName } from '@/utils/quota/identity';
+import { maskQuotaEmail } from '../../quotaLedgerModel';
 import {
+  antigravityPlanLabel,
   antigravityPoolLabel,
   antigravityWindowLabel,
   resolveAntigravityBucketLabelKey,
@@ -26,64 +32,63 @@ export interface AntigravityReadings {
   series: LamplighterSeries[];
 }
 
+/** Null until the proxy has read an amount for the account. */
 export function antigravityReadings(
-  authIndex: string,
-  title: string,
-  quota: AntigravityQuotaState | undefined,
+  { authIndex, plan, error, windows }: AntigravityUsageAccount,
+  file: AuthFileItem,
   t: TFunction
 ): AntigravityReadings | null {
-  if (!quota?.history?.size) return null;
+  const groups = new Map<string, LamplighterGroup>();
   const series: LamplighterSeries[] = [];
-  const groups = quota.groups.map((group) => {
-    const key = `${authIndex}:${group.id}`;
-    const sourceLabel = antigravityPoolLabel(group.label);
-    return {
+  for (const { group: groupName, id, label, length, resetAt, readings } of windows) {
+    const latest = readings[readings.length - 1];
+    if (!latest) continue;
+    const key = `${authIndex}:${groupName}`;
+    const group = groups.get(key) ?? {
       key,
-      sourceLabel,
-      windows: group.buckets.flatMap((bucket) => {
-        // A bucket without a usable amount has no reading and stays off the charts.
-        const samples = quota.history?.get(`${group.id}:${bucket.id}`);
-        const latest = samples?.[samples.length - 1];
-        if (!samples || !latest) return [];
-        const kind =
-          WINDOW_KINDS[resolveAntigravityBucketLabelKey(bucket.label, bucket.window) ?? ''] ??
-          'other';
-        series.push({
-          groupKey: key,
-          windowId: bucket.id,
-          kind,
-          sourceLabel,
-          provider: 'antigravity',
-          authIndex,
-          samples,
-        });
-        return [
-          {
-            id: bucket.id,
-            label: antigravityWindowLabel(bucket, t),
-            kind,
-            remaining: latest.remaining,
-            resetAt:
-              typeof bucket.resetAtMs === 'number'
-                ? bucket.resetAtMs - (quota.serverTimeOffsetMs ?? 0)
-                : null,
-            observedAt: latest.at,
-          },
-        ];
-      }),
+      sourceLabel: antigravityPoolLabel(groupName),
+      windows: [],
     };
-  });
+    groups.set(key, group);
+    const kind = WINDOW_KINDS[resolveAntigravityBucketLabelKey(label, length) ?? ''] ?? 'other';
+    group.windows.push({
+      id,
+      label: antigravityWindowLabel({ label, window: length }, t),
+      kind,
+      remaining: latest.remaining,
+      resetAt,
+      observedAt: latest.at,
+    });
+    series.push({
+      groupKey: key,
+      windowId: id,
+      kind,
+      sourceLabel: group.sourceLabel,
+      provider: 'antigravity',
+      authIndex,
+      samples: readings,
+    });
+  }
+  if (series.length === 0) return null;
+
+  const email = file.email || getQuotaDisplayName(file);
   return {
     account: {
       authIndex,
       provider: 'antigravity',
-      title,
-      email: '',
-      plan: '',
+      title: maskQuotaEmail(email),
+      email,
+      plan:
+        (plan &&
+          antigravityPlanLabel(
+            { plan: antigravityPlanOf(plan), tierId: plan, tierName: null },
+            t
+          )) ||
+        '',
       defaultWeight: 1,
       unavailable: false,
-      error: '',
-      groups,
+      error,
+      groups: [...groups.values()],
     },
     series,
   };

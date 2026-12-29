@@ -1,108 +1,148 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import i18n from '@/i18n';
-import { withAntigravityHistory } from '@/features/quota/providers/antigravity/history';
 import { antigravityReadings } from '@/features/quota/providers/antigravity/readings';
-import { buildPools, recordedResets, recordedSeries } from '@/features/quota/pool/poolModel';
-import { useQuotaStore } from '@/stores/useQuotaStore';
-import type { AntigravityQuotaState } from '@/types';
-import { buildAntigravityQuotaGroups } from '@/utils/quota';
+import {
+  buildPools,
+  burnRates,
+  recordedResets,
+  recordedSeries,
+} from '@/features/quota/pool/poolModel';
+import { antigravityUsageApi, normalizeAntigravityUsage } from '@/services/api/antigravityUsage';
+import { apiClient } from '@/services/api/client';
 import { HOUR_MS } from '@/utils/time/durations';
 
 const now = Date.UTC(2026, 11, 20, 10);
 const reset = now + 2 * HOUR_MS;
 const t = i18n.getFixedT('en');
+const seconds = (ms: number) => ms / 1000;
 
-const reading = (gemini: number, resetAt = reset): AntigravityQuotaState => ({
-  status: 'success',
-  groups: buildAntigravityQuotaGroups({
-    groups: ['Gemini Models', 'Claude and GPT models'].map((displayName, index) => ({
-      displayName,
-      buckets: [
-        {
-          window: '5h',
-          remainingFraction: index === 0 ? gemini : 0,
-          resetTime: new Date(resetAt).toISOString(),
-        },
-        { window: 'weekly', remainingFraction: 0.4 },
-      ],
-    })),
-  }),
-});
+/** An answer of the proxy; the Gemini 5-hour amounts are given as [hours ago, percent]. */
+const answer = (gemini: [hoursAgo: number, remaining: number][]) => {
+  const latest = [{ at: seconds(now), remaining: 40 }];
+  const windows = (group: string, readings: { at: number; remaining: number }[]) => [
+    {
+      group,
+      id: `${group}-5h`,
+      label: 'Five Hour Limit',
+      length: '5h',
+      reset_at: seconds(reset),
+      readings,
+    },
+    {
+      group,
+      id: `${group}-weekly`,
+      label: 'Weekly Limit',
+      length: 'weekly',
+      reset_at: 0,
+      readings: latest,
+    },
+  ];
+  return {
+    accounts: [
+      {
+        auth_index: 'ag',
+        plan: 'g1-pro-tier',
+        error: '',
+        observed_at: seconds(now),
+        windows: [
+          ...windows(
+            'Gemini Models',
+            gemini.map(([hours, remaining]) => ({ at: seconds(now - hours * HOUR_MS), remaining }))
+          ),
+          ...windows('Claude and GPT Models', latest),
+        ],
+      },
+    ],
+  };
+};
 
-const poolsOf = (quota: AntigravityQuotaState | undefined) => {
-  const readings = antigravityReadings('ag', 'ag.json', quota, t);
-  const history = { series: readings?.series ?? [] };
+const file = { name: 'antigravity-someone@example.com.json', email: 'someone@example.com' };
+const recordingOf = (raw: unknown) =>
+  antigravityReadings(normalizeAntigravityUsage(raw)[0], file, t);
+const poolsOf = (raw: unknown) => {
+  const recording = recordingOf(raw);
+  const history = { series: recording?.series ?? [] };
   return buildPools({
-    status: { accounts: readings ? [readings.account] : [], groupOrder: [] },
+    status: { accounts: recording ? [recording.account] : [], groupOrder: [] },
     history,
     recent: history,
     weightOf: () => 1,
   });
 };
 
-describe('manual Antigravity readings', () => {
-  afterEach(() => useQuotaStore.getState().clearQuotaCache());
-
-  test('chart each model group and window with its own amount and reset', () => {
-    const quota = withAntigravityHistory(
-      undefined,
-      { ...reading(0.75), serverTimeOffsetMs: HOUR_MS },
-      now
-    );
+describe('Antigravity usage recorded by the proxy', () => {
+  test('charts each model group and window with its own amount and reset', () => {
     expect(
-      poolsOf(quota).map(({ id, windowLabel, accounts: [account] }) => [
+      poolsOf(answer([[0, 75]])).map(({ id, windowLabel, accounts: [account] }) => [
         id,
         windowLabel,
         account.remaining,
         account.resetAt,
+        account.plan,
       ])
     ).toEqual([
-      ['Gemini:7d', 'Weekly', 40, null],
-      // The reset is moved from the server's clock to this one.
-      ['Gemini:5h', '5-hour', 75, reset - HOUR_MS],
-      ['Claude / GPT:7d', 'Weekly', 40, null],
-      ['Claude / GPT:5h', '5-hour', 0, reset - HOUR_MS],
+      ['Gemini:7d', 'Weekly', 40, null, 'Pro'],
+      ['Gemini:5h', '5-hour', 75, reset, 'Pro'],
+      ['Claude / GPT:7d', 'Weekly', 40, null, 'Pro'],
+      ['Claude / GPT:5h', '5-hour', 40, reset, 'Pro'],
     ]);
   });
 
-  test('keep the recorded line through a refresh, a failure and a refill', () => {
-    const first = withAntigravityHistory(undefined, reading(0.75), now - 2 * HOUR_MS);
-    const loading = withAntigravityHistory(first, { status: 'loading', groups: [] }, now - 2);
-    const failed = withAntigravityHistory(loading, { status: 'error', groups: [] }, now - 1);
-    expect(failed.status).toBe('error');
-    expect(poolsOf(failed)).toEqual(poolsOf(first));
-
-    const spent = withAntigravityHistory(failed, reading(0.5), now - HOUR_MS);
-    const refilled = withAntigravityHistory(spent, reading(1, now + 5 * HOUR_MS), now);
-    const gemini = poolsOf(refilled)[1];
+  test('draws the use over time, its rate and the refill between readings', () => {
+    const gemini = poolsOf(
+      answer([
+        [3, 80],
+        [2, 70],
+        [1, 50],
+        [0, 100],
+      ])
+    )[1];
     expect(
-      recordedSeries(gemini, now - 2 * HOUR_MS, now, HOUR_MS).map(({ value }) => value)
-    ).toEqual([75, 50, 100]);
+      recordedSeries(gemini, now - 3 * HOUR_MS, now, HOUR_MS).map(({ value }) => value)
+    ).toEqual([80, 70, 50, 100]);
+    expect(burnRates(gemini, 3 * HOUR_MS, now).pool).toBeCloseTo(10);
     expect(recordedResets(gemini, now - 3 * HOUR_MS, now)).toEqual([{ at: now, gain: 50 }]);
   });
 
-  test('leave an unread account and an unknown amount off the charts', () => {
-    expect(poolsOf(undefined)).toEqual([]);
-    expect(poolsOf({ status: 'loading', groups: [] })).toEqual([]);
-    const quota = reading(0.75);
-    quota.groups[0].buckets[0].remainingFraction = Number.NaN;
-    expect(poolsOf(withAntigravityHistory(undefined, quota, now)).map(({ id }) => id)).toEqual([
-      'Gemini:7d',
-      'Claude / GPT:7d',
-      'Claude / GPT:5h',
-    ]);
+  test('names the account without showing its email', () => {
+    const account = recordingOf(answer([[0, 75]]))?.account;
+    expect(account?.title).toBe('s•••@e•••');
+    expect(account?.email).toBe('someone@example.com');
   });
 
-  test('unrelated refreshes leave the history alone and cache invalidation removes it', () => {
-    const { setAntigravityQuota, clearQuotaCache } = useQuotaStore.getState();
-    setAntigravityQuota({ a: reading(1) });
-    const first = useQuotaStore.getState().antigravityQuota.a;
-    setAntigravityQuota((prev) => ({ ...prev, b: reading(0.8) }));
-    expect(useQuotaStore.getState().antigravityQuota.a).toBe(first);
-    clearQuotaCache(['a']);
-    expect(useQuotaStore.getState().antigravityQuota.a).toBeUndefined();
-    expect(useQuotaStore.getState().antigravityQuota.b.history?.size).toBe(4);
-    clearQuotaCache();
-    expect(useQuotaStore.getState().antigravityQuota).toEqual({});
+  test('has no chart before the first amount and drops malformed readings', () => {
+    const denied = { auth_index: 'ag', error: 'Verify your account', observed_at: 0, windows: [] };
+    expect(recordingOf({ accounts: [denied] })).toBeNull();
+
+    const [{ windows }] = normalizeAntigravityUsage({
+      accounts: [
+        {
+          auth_index: 'ag',
+          windows: [
+            { id: 'a', readings: [{ at: 20, remaining: 5 }, { at: 10, remaining: 9 }, { at: 30 }] },
+            { id: 'b', readings: null },
+          ],
+        },
+      ],
+    });
+    expect(windows.map(({ readings }) => readings)).toEqual([
+      [
+        { at: 10_000, remaining: 9 },
+        { at: 20_000, remaining: 5 },
+      ],
+      [],
+    ]);
   });
+});
+
+test('a proxy that does not record usage is told apart from one that cannot be reached', async () => {
+  const get = spyOn(apiClient, 'get');
+  try {
+    get.mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }));
+    expect(await antigravityUsageApi.recorded()).toBeNull();
+    get.mockRejectedValueOnce(Object.assign(new Error('offline'), { status: 502 }));
+    await expect(antigravityUsageApi.recorded()).rejects.toThrow('offline');
+  } finally {
+    get.mockRestore();
+  }
 });

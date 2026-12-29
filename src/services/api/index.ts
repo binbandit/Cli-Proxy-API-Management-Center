@@ -1,6 +1,7 @@
 export * from './client';
 export * from './apiCall';
 export * from './antigravitySubscription';
+export * from './antigravityUsage';
 export * from './apiKeyUsage';
 export * from './config';
 export * from './configFile';
@@ -15,5 +16,6 @@ export * from './metaQuota';
 export * from './plugins';
 export * from './higgsfield';
 export * from './lamplighter';
+export * from './recordedUsage';
 export * from './transformers';
 export * from './vertex';
