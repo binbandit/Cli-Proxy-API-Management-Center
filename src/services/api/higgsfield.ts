@@ -4,10 +4,8 @@
  */
 
 import { isRecord } from '@/utils/helpers';
-import type { ApiError, HiggsfieldCredits } from '@/types';
-import { apiClient } from './client';
-
-const PATH = '/observability/usage/higgsfield';
+import type { HiggsfieldCredits } from '@/types';
+import { recordedUsageApi } from './recordedUsage';
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
@@ -28,19 +26,7 @@ export function normalizeHiggsfieldCredits(raw: unknown): HiggsfieldCredits {
   };
 }
 
-export const higgsfieldApi = {
-  /** Null when this proxy does not record Higgsfield credits. */
-  async credits(): Promise<HiggsfieldCredits | null> {
-    try {
-      return normalizeHiggsfieldCredits(await apiClient.get(PATH));
-    } catch (error) {
-      if ((error as ApiError)?.status === 404) return null;
-      throw error;
-    }
-  },
-
-  /** Ask the proxy to read the balance now. */
-  async read(): Promise<HiggsfieldCredits> {
-    return normalizeHiggsfieldCredits(await apiClient.post(PATH));
-  },
-};
+export const higgsfieldApi = recordedUsageApi(
+  '/observability/usage/higgsfield',
+  normalizeHiggsfieldCredits
+);

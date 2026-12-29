@@ -61,8 +61,6 @@ export type QuotaLedgerRowProps = QuotaCardProps & {
   recordedWindows?: LedgerWindow[];
   /** Freshness of the readings, or why the last background read failed. */
   recordedNote?: ReactNode;
-  /** The readings are charted on the page, so the row leaves out its bars. */
-  charted?: boolean;
 };
 
 export function QuotaLedgerRow(props: QuotaLedgerRowProps) {
@@ -74,11 +72,7 @@ export function QuotaLedgerRow(props: QuotaLedgerRowProps) {
   const showFetched =
     fetchedWindows.length > 0 && (quota?.status === 'success' || recordedWindows.length === 0);
   const windows = showFetched ? fetchedWindows : recordedWindows;
-  const visibleWindows = props.charted
-    ? []
-    : entry.type === 'antigravity'
-      ? windows
-      : windows.slice(0, 3);
+  const visibleWindows = entry.type === 'antigravity' ? windows : windows.slice(0, 3);
   const grouped = entry.type === 'antigravity' && !props.poolLabel;
   const fullName = getQuotaDisplayName(entry.file);
   const name = showEmails ? fullName : maskQuotaEmail(fullName);
@@ -99,7 +93,7 @@ export function QuotaLedgerRow(props: QuotaLedgerRowProps) {
             )}
             <IconChevronDown size={13} className={expanded ? styles.chevronOpen : undefined} />
           </button>
-          {(!showFetched || props.charted) && props.recordedNote && (
+          {!showFetched && props.recordedNote && (
             <span className={styles.recordedNote}>{props.recordedNote}</span>
           )}
         </div>
@@ -113,11 +107,9 @@ export function QuotaLedgerRow(props: QuotaLedgerRowProps) {
                   ? 'quota_management.ledger_loading'
                   : quota?.status === 'error'
                     ? 'quota_management.ledger_error'
-                    : props.charted
-                      ? 'quota_management.ledger_charted'
-                      : quota?.status === 'success'
-                        ? 'quota_management.ledger_no_windows'
-                        : 'quota_management.ledger_idle'
+                    : quota?.status === 'success'
+                      ? 'quota_management.ledger_no_windows'
+                      : 'quota_management.ledger_idle'
               )}
             </span>
           )}
